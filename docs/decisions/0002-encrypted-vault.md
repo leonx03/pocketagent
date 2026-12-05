@@ -1,6 +1,6 @@
 # 0002: Sign in once, keep it in an encrypted vault on the stick
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-05
 
 ## Context
