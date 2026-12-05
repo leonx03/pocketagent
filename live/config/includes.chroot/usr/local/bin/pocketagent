@@ -12,6 +12,7 @@ AGENTS=/etc/pocketagent/agents.list
 INFO=/etc/pocketagent/build-info
 # By full path: a normal user's PATH on Debian has no sbin directories.
 DISKGUARD=/usr/local/sbin/pa-diskguard
+INVENTORY=/usr/local/sbin/pa-inventory
 
 secure_boot() {
 	local s
@@ -88,6 +89,21 @@ show_disks() {
 	pause
 }
 
+# Write the read-only machine report and show it. pa-inventory prints the report's path.
+show_inventory() {
+	local report
+	clear
+	echo "Writing the machine inventory (read-only). A slow disk can make this take a minute."
+	echo
+	if report=$(sudo "$INVENTORY"); then
+		less "$report"
+	else
+		echo
+		echo "pa-inventory failed."
+		pause
+	fi
+}
+
 show_status() {
 	status_text
 	echo
@@ -107,6 +123,7 @@ menu() {
 		items+=(
 			network "Connect to Wi-Fi or check the network"
 			disks "Show the disks and the disk guard"
+			inventory "Machine inventory: a read-only report"
 			shell "Open a shell (type 'pocketagent' to come back)"
 			poweroff "Shut down"
 		)
@@ -115,6 +132,7 @@ menu() {
 		case $choice in
 			network) nmtui ;;
 			disks) show_disks ;;
+			inventory) show_inventory ;;
 			shell)
 				clear
 				echo "Type 'pocketagent' to open the menu again."

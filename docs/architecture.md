@@ -11,6 +11,7 @@ live/                       live-build configuration (lb config/build run in a c
     etc/pocketagent/        AGENTS.md (the agent's rules), agents.list (which agents)
     usr/local/bin/pocketagent      the start menu
     usr/local/sbin/pa-diskguard    the disk guard
+    usr/local/sbin/pa-inventory    the machine inventory, a read-only report
 scripts/                    build.sh, check-iso.sh, test-vm.sh, lint.sh, install-build-deps.sh
 docs/                       research, decisions, this file, the roadmap
 ```
@@ -66,6 +67,29 @@ mistake from becoming data loss:
 The disk guard is a guardrail, not a sandbox: root can lift it with `blockdev --setrw`.
 The rules forbid that. Closing that gap (running the agent without blanket sudo and giving
 it a narrow, audited set of root commands) is on the roadmap.
+
+## Machine inventory
+
+`sudo pa-inventory`, or "Machine inventory" in the menu, writes
+`~/work/reports/YYYY-MM-DD-inventory.md`, owned by the user `agent`. It needs no agent, and
+the rules make it step 1. The report is Markdown: an "Attention" list (failing disks,
+BitLocker, a worn battery, a network adapter without a driver), then the machine (model,
+serial, firmware, boot mode, Secure Boot, TPM), CPU, memory modules, disks, battery,
+network adapters and GPU. Each disk has its model, serial, partitions, disk guard state and
+SMART health with the key numbers.
+
+It only reads: `/sys`, `/proc`, `dmidecode`, `lsblk --json`, `smartctl --json -a`, `lspci`,
+`mokutil` and `pa-diskguard status`. It mounts nothing and starts no SMART self-test.
+
+- Every command has a time limit (SMART: 20 s per disk). Then it is killed and the report
+  says the disk did not answer. A process stuck on a dying disk may not even die from
+  SIGKILL, so the script does not wait for it.
+- The stick gets no SMART query: a USB bridge that chokes on one could take the running
+  system down with it.
+- Each part runs on its own. A part that fails leaves a note in the report, and the rest is
+  still written.
+- The JSON from `lsblk` and `smartctl` is read by a short Python program inside the script;
+  the rest is bash and awk.
 
 ## Secrets
 

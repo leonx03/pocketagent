@@ -27,8 +27,13 @@ stick itself is not guarded.
 
 ## Work order
 
-1. **Identify.** `lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL,SERIAL,MOUNTPOINTS`,
-   `pa-diskguard status`, `sudo smartctl -a`, `sudo nvme smart-log`, `sudo dmidecode`, `lspci`.
+1. **Identify.** Run `sudo pa-inventory` first. It reads the machine without changing
+   anything and writes `~/work/reports/YYYY-MM-DD-inventory.md`: model, serial, firmware,
+   Secure Boot, CPU, memory, every disk with its partitions, disk guard state and SMART
+   health, battery and network adapters. Start from that report, its "Attention" list first.
+   If it fails, or for more detail:
+   `lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL,SERIAL,MOUNTPOINTS`, `pa-diskguard status`,
+   `sudo smartctl -a`, `sudo nvme smart-log`, `sudo dmidecode`, `lspci`.
    Name each disk by model, serial and size, not only by `/dev/sdX`, which can change.
 2. **Diagnose read-only.** Mount read-only and never replay journals:
    - ext4: `mount -o ro,noload`

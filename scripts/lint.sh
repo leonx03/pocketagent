@@ -11,6 +11,7 @@ files=(
 	live/config/hooks/normal/*.hook.chroot
 	"$inc/usr/local/bin/pocketagent"
 	"$inc/usr/local/sbin/pa-diskguard"
+	"$inc/usr/local/sbin/pa-inventory"
 	"$inc/etc/profile.d/pocketagent.sh"
 )
 
