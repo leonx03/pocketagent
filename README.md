@@ -19,7 +19,9 @@ on a machine that isn't yours, without installing anything on it.
   block layer. Only the person at the keyboard can make one writable, and every agent
   follows [the same rules](live/config/includes.chroot/etc/pocketagent/AGENTS.md):
   identify, diagnose read-only, ask before every write.
-- **No secrets on the stick.** You sign in at boot; nothing is baked into the image.
+- **No secrets in the image.** The ISO is the same for everyone. Your own sign-ins go in an
+  encrypted vault on your stick, set up on your own computer *(planned)*; until then you
+  sign in at boot.
 
 Typical uses:
 

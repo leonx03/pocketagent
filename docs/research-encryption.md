@@ -2,7 +2,7 @@
 
 Researched 2026-12-05 for [decision 0002](decisions/0002-encrypted-vault.md). Question: how
 should API keys and agent tokens be encrypted on a pocketagent stick, so that a lost stick
-gives nothing away?
+gives nothing away? The recommendation below was accepted the same day.
 
 ## Requirements
 

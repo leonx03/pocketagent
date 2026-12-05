@@ -1,6 +1,7 @@
 # 0002: Sign in once, keep it in an encrypted vault on the stick
 
-- Status: proposed (revised 2026-12-05: setup on the owner's own computer or on the stick; post-quantum age keys after [the encryption research](../research-encryption.md))
+- Status: accepted (2026-12-05, after [the encryption research](../research-encryption.md):
+  setup on the owner's own computer or on the stick; post-quantum age keys)
 - Date: 2026-12-05
 
 ## Context
