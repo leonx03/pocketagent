@@ -71,6 +71,20 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
+	# Remote help: the SSH server is there, keys only, off at boot, and without host keys.
+	has /usr/local/bin/pa-remote-help "remote help"
+	has /usr/sbin/sshd "SSH server (openssh-server)"
+	has /etc/ssh/sshd_config.d/pocketagent.conf "SSH settings: keys only, user agent only"
+	if grep -qE '^/etc/systemd/system/[^/]+\.wants/ssh\.(service|socket)$' "$tmp/files"; then
+		bad "the SSH server starts at boot"
+	else
+		ok "the SSH server does not start at boot"
+	fi
+	if grep -q '^/etc/ssh/ssh_host_' "$tmp/files"; then
+		bad "SSH host keys in the image: $(grep '^/etc/ssh/ssh_host_' "$tmp/files" | tr '\n' ' ')"
+	else
+		ok "no SSH host keys in the image"
+	fi
 	echo "== build-info"
 	unsquashfs -cat "$tmp/filesystem.squashfs" etc/pocketagent/build-info 2>/dev/null || bad "no /etc/pocketagent/build-info"
 else

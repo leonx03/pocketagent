@@ -45,22 +45,20 @@ type the recovery key on the stick for this test.
 
 ## Testing from another computer over SSH
 
-Typing the checks on the test machine is slow. The image has no SSH server, but you can add
-one for a test session; it is gone after a reboot. In a shell on the stick, after the
+Typing the checks on the test machine is slow. Let yourself in over SSH instead, once the
 network is up:
 
-```sh
-sudo passwd -l agent
-sudo apt update
-sudo apt install -y openssh-server
-mkdir -p ~/.ssh
-curl -sL github.com/YOUR-GITHUB-NAME.keys > ~/.ssh/authorized_keys
-hostname -I
-```
+1. In the menu on the stick, pick **Remote help over SSH**.
+2. Type your GitHub user name. The menu shows how many keys GitHub has for you and their
+   fingerprints; compare them with `ssh-keygen -lf ~/.ssh/id_ed25519.pub` on your own
+   computer. Say yes.
+3. The menu shows the machine's addresses and its host key fingerprints. From your own
+   computer: `ssh agent@ADDRESS`. At the first login, check that the key ssh shows is on
+   that list.
 
-The first line comes first: the live user has live-config's default password and
-passwordless sudo, so with a password still set anyone on the network could log in.
-Locked, only your keys get in. Then from your own computer: `ssh agent@ADDRESS`.
+The menu locks the live user's password first (live-config sets a default one), and the SSH
+server takes keys only, for the user `agent` only. To end the session, pick the item again
+and stop it: that removes your keys and ends open sessions. A reboot ends it too.
 
 If you cannot reach the address, check that no VPN on your computer routes the same
 network range elsewhere (Tailscale with a subnet route for `192.168.1.0/24`, for example).

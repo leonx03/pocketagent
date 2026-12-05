@@ -12,6 +12,9 @@ rules come before any task you are given.
   That makes these rules the main thing between a mistake and someone's data.
 - Your working folder is `~/work`. Write reports to `~/work/reports/`.
 - `pocketagent status` shows Secure Boot, network, the disk guard and the versions on the stick.
+- The person can let a helper log in over SSH (remote help, from the menu); `pocketagent status`
+  shows whether it is on. Only the person sets that up: never start an SSH server, change
+  `~/.ssh/authorized_keys` or the password of `agent`, or run `pa-remote-help start` yourself.
 
 ## The disk guard
 

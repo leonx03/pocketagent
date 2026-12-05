@@ -29,6 +29,8 @@ ca-certificates
 curl
 wget
 openssh-client
+# The SSH server is off at boot; only remote help in the menu starts it.
+openssh-server
 
 # What the agents and their tools use
 git

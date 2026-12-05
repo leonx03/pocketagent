@@ -2,7 +2,7 @@
 # pocketagent: the start menu on the stick. Get online, check the disks, pick an agent.
 #
 #   pocketagent           open the menu
-#   pocketagent status    print Secure Boot, network, disk guard and agent versions
+#   pocketagent status    print Secure Boot, network, disk guard, remote help and agent versions
 #   pocketagent --help    this text
 set -uo pipefail
 
@@ -42,6 +42,7 @@ status_text() {
 	printf 'Secure Boot: %s\n' "$(secure_boot)"
 	printf 'Network:     %s\n' "$(network)"
 	printf 'Disk guard:  %s\n' "$("$DISKGUARD" status --short 2>/dev/null || echo unknown)"
+	printf 'Remote help: %s\n' "$(pa-remote-help status --short 2>/dev/null || echo unknown)"
 }
 
 # Lines "command|package|label" for every agent that is actually installed.
@@ -106,6 +107,7 @@ menu() {
 		done < <(installed_agents)
 		items+=(
 			network "Connect to Wi-Fi or check the network"
+			remote "Remote help over SSH: let a helper log in, or stop it"
 			disks "Show the disks and the disk guard"
 			shell "Open a shell (type 'pocketagent' to come back)"
 			poweroff "Shut down"
@@ -114,6 +116,7 @@ menu() {
 			"${items[@]}" 3>&1 1>&2 2>&3) || choice=shell
 		case $choice in
 			network) nmtui ;;
+			remote) pa-remote-help ;;
 			disks) show_disks ;;
 			shell)
 				clear
