@@ -1,6 +1,7 @@
 # Roadmap
 
-Each milestone ends in something you can boot and use.
+Each milestone ends in something you can boot and use. The first release is planned in
+detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and M5.
 
 ## M0: a bootable image (now)
 
