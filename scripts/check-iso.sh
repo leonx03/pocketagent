@@ -77,6 +77,21 @@ else
 	bad "no live/filesystem.squashfs in the ISO"
 fi
 
+# 3. Boot menus (live/config/bootloaders): they start on their own, with our boot options.
+if iso_get "$tmp/grub.cfg" /boot/grub/grub.cfg && grep -q '^set timeout=[1-9]' "$tmp/grub.cfg" &&
+	grep -q 'username=agent' "$tmp/grub.cfg" && ! grep -qE '@[A-Z_]+@' "$tmp/grub.cfg"; then
+	ok "UEFI boot menu (grub) starts pocketagent on its own"
+else
+	bad "UEFI boot menu (boot/grub/grub.cfg): no timeout, or the entries are not filled in"
+fi
+if iso_get "$tmp/isolinux.cfg" /isolinux/isolinux.cfg && grep -q '^timeout [1-9]' "$tmp/isolinux.cfg" &&
+	iso_get "$tmp/live.cfg" /isolinux/live.cfg && grep -q 'username=agent' "$tmp/live.cfg" &&
+	! grep -qE '@[A-Z_]+@' "$tmp/live.cfg"; then
+	ok "BIOS boot menu (isolinux) starts pocketagent on its own"
+else
+	bad "BIOS boot menu (isolinux/isolinux.cfg, live.cfg): no timeout, or the entries are not filled in"
+fi
+
 if [ "$failed" -ne 0 ]; then
 	echo "check-iso.sh: some checks failed" >&2
 	exit 1

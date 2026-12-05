@@ -23,6 +23,7 @@ Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Wi
 1. **Boot menu**: the stick is listed. Pick its UEFI entry. The key differs per brand:
    Samsung F10, Lenovo F12 (or Fn+F12), Dell F12, HP F9, ASUS F8 or Esc. On Windows, Settings
    → System → Recovery → Advanced startup → "Use a device" works without the key.
+   The stick's own boot menu then says pocketagent and starts it after 5 seconds.
 2. **Secure Boot**: the pocketagent menu says Secure Boot is on. In a shell (Alt+F2):
    `mokutil --sb-state`.
 3. **Start menu** appears on its own after boot. Note how long it took from the boot menu.

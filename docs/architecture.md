@@ -5,6 +5,7 @@
 ```
 live/                       live-build configuration (lb config/build run in a copy of this)
   auto/config               the image's settings: Debian 13, Secure Boot, firmware, boot options
+  config/bootloaders/       the boot menu: our entries, a 5-second timeout, the splash
   config/package-lists/     Debian packages on the live system
   config/hooks/normal/      build steps in the chroot: Node.js, the agents, wiring
   config/includes.chroot/   files copied into the live system as they are
@@ -19,6 +20,8 @@ docs/                       research, decisions, this file, the roadmap
 
 1. Firmware loads shim (signed by Microsoft), shim loads grub (signed by Debian),
    grub loads the kernel (signed by Debian). Legacy BIOS boots through syslinux.
+   Both show pocketagent's boot menu, which starts the first entry after 5 seconds. Its
+   templates in `live/config/bootloaders/` replace live-build's; the fail-safe entry stays.
 2. live-boot mounts the squashfs from the stick and runs the system from RAM.
 3. udev and `pocketagent-diskguard.service` set every disk except the stick read-only.
 4. live-config creates the user `agent` (sudo, no password) and logs it in on every console.
