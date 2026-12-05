@@ -45,4 +45,4 @@ type the recovery key on the stick for this test.
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Samsung laptop (model to record) | | | 0.1.0-dev.6, CI run 47548945592 | pending | pending | pending | |
+| "The Samsung" (model to record): AMD graphics, Kingston SNV3S1000G 1 TB and Crucial CT2000P310SSD8 2 TB NVMe | Secure Boot **disabled** in the firmware | pending | 0.1.0-dev.6, CI run 47548945592 | **Boots** (UEFI), but with Secure Boot off: the signed chain is not tested on this machine | pending | **Works**: both NVMe read-only, the stick not. The menu showed "unknown": sbin missing from PATH, fixed in 967e0a8 | GRUB shows Debian's menu and does not boot on its own. amdgpu logs "securedisplay ta ucode is not available": harmless. |
