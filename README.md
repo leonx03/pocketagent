@@ -87,6 +87,7 @@ them off before you shut down: everything is in RAM.
 - [Architecture](docs/architecture.md): boot flow, agents, the safety model
 - [Roadmap](docs/roadmap.md)
 - [Prior art](docs/research.md): what exists, what pocketagent learns from it
+- [Encryption research](docs/research-encryption.md): how tokens on the stick are protected
 - [Decisions](docs/decisions/)
 - [Contributing](CONTRIBUTING.md)
 
