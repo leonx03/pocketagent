@@ -20,7 +20,9 @@ firmware setting, and does the hardware work? The first entry is MVP work packag
 Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Windows) or
 `dd` (Linux), then:
 
-1. **Boot menu**: the stick is listed. Pick its UEFI entry.
+1. **Boot menu**: the stick is listed. Pick its UEFI entry. The key differs per brand:
+   Samsung F10, Lenovo F12 (or Fn+F12), Dell F12, HP F9, ASUS F8 or Esc. On Windows, Settings
+   → System → Recovery → Advanced startup → "Use a device" works without the key.
 2. **Secure Boot**: the pocketagent menu says Secure Boot is on. In a shell (Alt+F2):
    `mokutil --sb-state`.
 3. **Start menu** appears on its own after boot. Note how long it took from the boot menu.
@@ -32,7 +34,9 @@ Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Wi
    optional for this test.
 7. **Build**: `pocketagent status` prints the image version and agent versions. A photo of
    the screen is enough.
-8. Anything odd: error messages during boot, a black screen, no keyboard, slow menu.
+8. **The machine**, for the table below:
+   `cat /sys/class/dmi/id/{sys_vendor,product_name,bios_version}` and `lspci -nn | grep -i net`.
+9. Anything odd: error messages during boot, a black screen, no keyboard, slow menu.
 
 A Windows partition with BitLocker shows up encrypted on the stick. That is expected; do not
 type the recovery key on the stick for this test.
@@ -41,4 +45,4 @@ type the recovery key on the stick for this test.
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Lenovo IdeaPad 5 14ALC05 (82LM), AMD Ryzen, Samsung NVMe | G5CN60WW 2.06 (2021) | Realtek RTL8852AE | 0.1.0-dev, CI run 47548945592 | pending | pending | pending | Boot menu: F12 or Fn+F12. Windows has Device encryption on. |
+| Samsung laptop (model to record) | | | 0.1.0-dev.6, CI run 47548945592 | pending | pending | pending | |
