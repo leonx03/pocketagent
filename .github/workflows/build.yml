@@ -1,0 +1,56 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Lint scripts
+        run: bash scripts/lint.sh
+
+  iso:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # live-build mounts proc/sys in its chroot and builds a loop image: it needs a privileged container.
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build tools
+        run: bash scripts/install-build-deps.sh
+      - name: Build the ISO
+        env:
+          # Tags build the version in VERSION as is; everything else gets the run number appended.
+          POCKETAGENT_VERSION_SUFFIX: ${{ github.ref_type != 'tag' && format('.{0}', github.run_number) || '' }}
+        run: bash scripts/build.sh
+      - name: Check the ISO
+        run: bash scripts/check-iso.sh out/pocketagent-*-amd64.iso
+      - name: Upload the ISO
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pocketagent-iso
+          path: |
+            out/*.iso
+            out/*.sha256
+            out/build.log
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14

@@ -1,0 +1,5 @@
+#!/bin/sh
+# `lb clean` runs this: remove build state and the files `lb config` generated.
+set -e
+lb clean noauto "${@}"
+rm -f config/binary config/bootstrap config/chroot config/common config/source

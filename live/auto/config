@@ -1,0 +1,26 @@
+#!/bin/sh
+# live-build configuration for the pocketagent image; `lb config` runs this.
+# Why Debian live-build: docs/decisions/0001-debian-live-build.md.
+set -e
+
+# Secure Boot: --uefi-secure-boot enable makes the build fail rather than
+# quietly ship an image without Debian's signed shim, grub and kernel.
+# Firmware: every firmware package from non-free-firmware goes in, so Wi-Fi
+# and GPUs on a borrowed machine work without a hunt.
+# apt-recommends is off to keep the image small; package-lists name what the
+# live system needs explicitly.
+lb config noauto \
+	--distribution trixie \
+	--architectures amd64 \
+	--archive-areas "main contrib non-free-firmware" \
+	--binary-images iso-hybrid \
+	--uefi-secure-boot enable \
+	--debian-installer none \
+	--apt-recommends false \
+	--firmware-chroot true \
+	--firmware-binary false \
+	--iso-application "pocketagent" \
+	--iso-volume "POCKETAGENT" \
+	--iso-publisher "pocketagent; https://github.com/leonx03/pocketagent" \
+	--bootappend-live "boot=live components username=agent hostname=pocketagent locales=en_US.UTF-8 keyboard-layouts=us quiet" \
+	"${@}"

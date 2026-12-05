@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# pocketagent: the start menu on the stick. Get online, check the disks, pick an agent.
+#
+#   pocketagent           open the menu
+#   pocketagent status    print Secure Boot, network, disk guard and agent versions
+#   pocketagent --help    this text
+set -uo pipefail
+
+WORK="$HOME/work"
+RULES=/etc/pocketagent/AGENTS.md
+AGENTS=/etc/pocketagent/agents.list
+INFO=/etc/pocketagent/build-info
+
+secure_boot() {
+	local s
+	s=$(mokutil --sb-state 2>/dev/null | head -n1)
+	case $s in
+		*enabled*) echo "on" ;;
+		*disabled*) echo "off" ;;
+		*) echo "not reported (legacy BIOS or no EFI variables)" ;;
+	esac
+}
+
+network() {
+	local state
+	state=$(nmcli -t -f CONNECTIVITY general 2>/dev/null || true)
+	case $state in
+		full) echo "online" ;;
+		limited | portal) echo "limited ($state): a login page may be in the way" ;;
+		*) echo "offline" ;;
+	esac
+}
+
+status_text() {
+	printf 'Secure Boot: %s\n' "$(secure_boot)"
+	printf 'Network:     %s\n' "$(network)"
+	printf 'Disk guard:  %s\n' "$(pa-diskguard status --short 2>/dev/null || echo unknown)"
+}
+
+# Lines "command|package|label" for every agent that is actually installed.
+installed_agents() {
+	grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$AGENTS" 2>/dev/null |
+		while IFS='|' read -r cmd pkg label; do
+			command -v "$cmd" >/dev/null && echo "$cmd|$pkg|$label"
+		done
+}
+
+pause() { read -r -p "Press Enter to go back to the menu. " _; }
+
+launch() {
+	local cmd=$1
+	mkdir -p "$WORK/reports"
+	if [ "$(network)" != online ]; then
+		whiptail --title pocketagent --yesno \
+			"The machine is not online, and the agents need the internet to sign in and to think.\n\nSet up the network first?" 12 64 && nmtui
+	fi
+	clear
+	cat <<EOF
+Starting $cmd in $WORK.
+
+- Sign in when it asks: open the link it shows on your phone or another machine.
+  Nothing is stored on the stick; the sign-in is gone after a reboot.
+- The rules it follows: $RULES
+- The machine's disks are read-only. To let the agent write to one, switch to
+  a second console with Alt+F2 and run there: sudo pa-diskguard allow /dev/DISK
+- Reports go to $WORK/reports.
+
+EOF
+	(cd "$WORK" && "$cmd")
+	echo
+	echo "$cmd exited."
+	pause
+}
+
+show_disks() {
+	clear
+	pa-diskguard status
+	echo
+	lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,RO,MOUNTPOINTS
+	echo
+	pause
+}
+
+show_status() {
+	status_text
+	echo
+	if [ -f "$INFO" ]; then cat "$INFO"; fi
+}
+
+menu() {
+	local items choice cmd label
+	while true; do
+		items=()
+		while IFS='|' read -r cmd _ label; do
+			items+=("$cmd" "$label")
+		done < <(installed_agents)
+		items+=(
+			network "Connect to Wi-Fi or check the network"
+			disks "Show the disks and the disk guard"
+			shell "Open a shell (type 'pocketagent' to come back)"
+			poweroff "Shut down"
+		)
+		choice=$(whiptail --title "pocketagent" --notags --menu "$(status_text)" 22 72 11 \
+			"${items[@]}" 3>&1 1>&2 2>&3) || choice=shell
+		case $choice in
+			network) nmtui ;;
+			disks) show_disks ;;
+			shell)
+				clear
+				echo "Type 'pocketagent' to open the menu again."
+				return 0
+				;;
+			poweroff) sudo systemctl poweroff ;;
+			*) launch "$choice" ;;
+		esac
+	done
+}
+
+case ${1:-} in
+	'') menu ;;
+	status) show_status ;;
+	-h | --help | help) sed -n '2,7s/^# \{0,1\}//p' "$0" ;;
+	*)
+		sed -n '2,7s/^# \{0,1\}//p' "$0" >&2
+		exit 2
+		;;
+esac

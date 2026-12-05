@@ -1,0 +1,16 @@
+#!/bin/sh
+# Wire up what cannot be a plain file in includes.chroot: modes, symlinks, enabled units.
+set -eu
+
+chmod 0755 /usr/local/bin/pocketagent /usr/local/sbin/pa-diskguard
+chmod 0644 /etc/profile.d/pocketagent.sh /etc/pocketagent/AGENTS.md /etc/pocketagent/agents.list
+
+# Disk guard: every disk of the machine starts read-only (docs/architecture.md, "Safety").
+systemctl enable pocketagent-diskguard.service
+
+# The agent's working folder. live-config creates the user from /etc/skel, so
+# ~/work holds the rules under every file name an agent looks for.
+mkdir -p /etc/skel/work/reports
+for name in AGENTS.md CLAUDE.md GEMINI.md; do
+	ln -sf /etc/pocketagent/AGENTS.md "/etc/skel/work/$name"
+done
