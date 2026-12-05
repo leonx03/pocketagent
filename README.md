@@ -55,7 +55,14 @@ scripts/test-vm.sh out/pocketagent-*-amd64.iso --disk    # UEFI, Secure Boot on,
 The image is a hybrid ISO: write it to the whole stick as is. **This erases the stick.**
 
 - Linux: `sudo dd if=pocketagent-…-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress`
-- Windows: [Rufus](https://rufus.ie), and choose **DD image mode** when it asks.
+- Windows: [`scripts/write-stick.ps1`](scripts/write-stick.ps1) checks the image, offers only
+  USB disks, and reads the stick back afterwards:
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\write-stick.ps1 -Image pocketagent-…-amd64.iso
+  ```
+
+  Or [Rufus](https://rufus.ie), and choose **DD image mode** when it asks.
 
 ### At the machine
 
@@ -88,6 +95,7 @@ them off before you shut down: everything is in RAM.
 
 - [Architecture](docs/architecture.md): boot flow, agents, the safety model
 - [Roadmap](docs/roadmap.md)
+- [Hardware tests](docs/hardware.md): which machines it has booted on
 - [Prior art](docs/research.md): what exists, what pocketagent learns from it
 - [Encryption research](docs/research-encryption.md): how tokens on the stick are protected
 - [Decisions](docs/decisions/)

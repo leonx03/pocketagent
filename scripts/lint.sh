@@ -36,5 +36,21 @@ else
 	echo "lint.sh: shellcheck not installed; only syntax was checked"
 fi
 
+# PowerShell scripts: syntax only. GitHub's Ubuntu runners have pwsh.
+if command -v pwsh >/dev/null; then
+	# shellcheck disable=SC2016  # PowerShell code, expanded by pwsh, not bash
+	pwsh -NoProfile -Command '& {
+		$failed = 0
+		foreach ($f in $args) {
+			$errors = $null
+			[void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors)
+			foreach ($e in $errors) { "syntax error: {0}:{1}: {2}" -f $f, $e.Extent.StartLineNumber, $e.Message; $failed = 1 }
+		}
+		exit $failed
+	}' scripts/*.ps1 || failed=1
+else
+	echo "lint.sh: pwsh not installed; PowerShell scripts were not checked"
+fi
+
 [ "$failed" -eq 0 ] && echo "lint.sh: ok"
 exit "$failed"
