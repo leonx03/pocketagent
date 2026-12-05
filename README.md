@@ -70,8 +70,9 @@ them off before you shut down: everything is in RAM.
 ## Principles
 
 1. **Your account, no secrets in the image.** No tokens, keys or personal data are baked
-   into the image. Your own sign-ins live only in an encrypted vault on your own stick,
-   unlocked with a passphrase or a security key, so you sign in once.
+   into the image. You sign your agents in once, on your own computer with your own
+   browser; the sign-ins live only in an encrypted vault on your stick, unlocked with your
+   passphrase on the target machine.
    *(planned: [decision 0002](docs/decisions/0002-encrypted-vault.md))*
 2. **Tasks come from your own account, not from a public repo.** After you sign in,
    the agent fetches what you want done from a private place you control. *(planned)*
