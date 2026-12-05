@@ -17,8 +17,8 @@ files=(
 failed=0
 for f in "${files[@]}"; do
 	case $(head -n1 "$f") in
-		*bash*) shell=bash ;;
-		*) shell=sh ;;
+		*bash*) shell="bash" ;;
+		*) shell="sh" ;;
 	esac
 	if ! "$shell" -n "$f"; then
 		echo "syntax error: $f"

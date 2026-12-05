@@ -28,11 +28,11 @@ trap 'rm -rf "$tmp"' EXIT
 
 first() { local f; for f in "$@"; do [ -f "$f" ] && { echo "$f"; return 0; }; done; return 1; }
 
-args=(-m 4096 -smp 2 -nic user,model=virtio-net-pci)
+args=(-m 4096 -smp 2 -nic "user,model=virtio-net-pci")
 if [ -w /dev/kvm ]; then args+=(-enable-kvm -cpu host); else args+=(-cpu max); fi
 
 # The image as a USB stick, read-only so a test run cannot change it.
-args+=(-device qemu-xhci -drive "file=$iso,format=raw,if=none,id=stick,readonly=on" -device usb-storage,drive=stick,bootindex=0)
+args+=(-device qemu-xhci -drive "file=$iso,format=raw,if=none,id=stick,readonly=on" -device "usb-storage,drive=stick,bootindex=0")
 
 if [ "$disk" -eq 1 ]; then
 	qemu-img create -q -f qcow2 "$tmp/disk.qcow2" 8G
@@ -47,7 +47,7 @@ else
 			{ echo "test-vm.sh: no Secure Boot OVMF firmware; install the ovmf package" >&2; exit 1; }
 		vars=$(first /usr/share/OVMF/OVMF_VARS_4M.ms.fd /usr/share/OVMF/OVMF_VARS.ms.fd) ||
 			{ echo "test-vm.sh: no OVMF variables with Microsoft keys; install the ovmf package" >&2; exit 1; }
-		args+=(-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on)
+		args+=(-machine "q35,smm=on" -global "driver=cfi.pflash01,property=secure,value=on")
 	else
 		code=$(first /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd) ||
 			{ echo "test-vm.sh: no OVMF firmware; install the ovmf package" >&2; exit 1; }
