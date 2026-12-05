@@ -4,9 +4,9 @@ The smallest pocketagent worth handing to someone else, and the order to build i
 
 ## The goal in one sentence
 
-Plug the stick into a PC you don't own, with Secure Boot on, and within five minutes have
-an agent of your choice signed in and diagnosing the machine read-only, with a report you
-can read on your own laptop afterwards.
+Plug the stick into a PC you don't own, with Secure Boot on, unlock it, and within two
+minutes have an agent of your choice signed in and diagnosing the machine read-only, with
+the report kept safely on the stick.
 
 ## The acceptance test
 
@@ -15,13 +15,15 @@ Windows 11 laptop with Secure Boot on, without changing a firmware setting:
 
 1. Write the release ISO to a stick: Rufus in DD mode on Windows, or `dd` on Linux.
 2. Boot from it through the machine's boot menu (F12, F9, Esc, ...).
-3. In the pocketagent menu, connect to Wi-Fi.
-4. Pick Claude Code. Sign in by scanning a QR code with your phone.
+3. In the pocketagent menu, set up the stick once: an encrypted vault, with a passphrase
+   or a security key.
+4. Connect to Wi-Fi. Pick Claude Code and sign in, once: scan the QR code with your phone,
+   or paste a token from `claude setup-token`.
 5. Ask: "Diagnose this machine." The agent lists the disks, reads SMART, mounts the Windows
    partition read-only, and explains what it found.
 6. The disks stay read-only throughout: a deliberate write fails at the disk guard.
-7. The report is saved on the stick. Shut down, plug the stick into your own laptop, and
-   open the report in Explorer or Finder.
+7. The report is saved in the vault. Shut down and boot the stick on the second machine:
+   after unlocking, Claude Code is signed in already and the report is there.
 
 And a second scenario, **fix it**: a second-hand Windows PC set up in a language you don't
 read (the real case: a PC from Marktplaats in Hungarian).
@@ -45,7 +47,7 @@ And CI is green: lint, build, the ISO check, and a VM boot test with Secure Boot
 | 3 | **Boot test in CI** | M | QEMU with OVMF, Secure Boot on, Microsoft keys enrolled, the ISO as a USB stick and a spare disk. On the serial console: the kernel reports Secure Boot enabled, the disk guard marks the spare disk read-only, a write to it fails, and the menu service starts. Needs a serial console in the kernel command line and a grub timeout. |
 | 4 | **Sign in from the phone** | S | Agents run inside tmux. One key (shown on screen) finds the last link the agent printed and shows it as a QR code (`qrencode`). Verified for Claude Code and one other agent. |
 | 5 | **Machine inventory** | S | `pa-inventory` writes a report with model, serial, firmware, CPU, RAM, disks with SMART health, battery and network adapters. Read-only, no agent needed. The agent rules make it step 1. |
-| 6 | **Reports on the stick** | M | "Set up this stick" in the menu: in the free space after the image, create an exFAT partition labelled `POCKETAGENT`, after a confirmation, touching only the stick. It mounts at boot and `~/work/reports` lives there. Readable on Windows and macOS. Tested in the VM with a larger virtual stick. |
+| 6 | **Encrypted vault: sign in once** | M–L | "Set up this stick" in the menu creates a LUKS2 vault in the free space after the image, touching only the stick and asking first. It holds the agent's home: sign-ins, `~/work`, reports. The menu unlocks it after boot with a passphrase or a FIDO2 security key. Each agent signs in once, ever; for Claude Code a `claude setup-token` token can be pasted in. Tested in the VM with a larger virtual stick. Design: [decision 0002](decisions/0002-encrypted-vault.md). |
 | 7 | **Write and repair** | M | Once you allow a disk, the agent works on it without asking for every file it touches; only the destructive commands in the rules still need a yes per step. Tools for Windows offline: NTFS read-write (only when Windows is fully shut down, not hibernated or in Fast Startup), offline registry editing (`hivex`), file recovery. `AGENTS.md` updated to match. |
 | 8 | **Windows installer on the stick** | L | `scripts/add-windows.sh` puts a Windows ISO you downloaded from Microsoft yourself (any language) on a FAT32 partition of the stick, splitting `install.wim` to stay under 4 GiB. Boots with Secure Boot on through Microsoft's own boot loader. pocketagent ships no Windows files. |
 | 9 | **Second machine** | S | The acceptance test on a second machine, ideally an older desktop or a BIOS-only PC. Results in `docs/hardware.md`. |
@@ -55,7 +57,7 @@ And CI is green: lint, build, the ISO check, and a VM boot test with Secure Boot
 
 ```
 1 Green build ─► 2 First real boot ─► 3 CI boot test
-                                   ├─► 4 QR sign-in ─► 5 Inventory ─► 6 Reports on the stick ─┐
+                                   ├─► 4 QR sign-in ─► 5 Inventory ─► 6 Encrypted vault ──────┐
                                    └─► 7 Write and repair ─► 8 Windows installer ─────────────┴─► 9 Second machine ─► 10 Release
 ```
 
@@ -68,7 +70,8 @@ These come straight after, in this order of priority:
 
 - **Tasks from your own account** (roadmap M3): the most distinctive idea, and too big to
   get right in the first release.
-- Persistent sign-ins and an encrypted workspace (M2).
+- Auto-lock, and exporting reports to a partition Windows can read (open questions in
+  [decision 0002](decisions/0002-encrypted-vault.md)).
 - More Windows playbooks (boot repair from the recovery environment, driver problems) (M4).
 - Narrowing the agent's root access, pinned Debian snapshots and agent versions.
 - Offline model, SSH or LAN sharing, a nicer console (M5).
