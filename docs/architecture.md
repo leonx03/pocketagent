@@ -5,12 +5,14 @@
 ```
 live/                       live-build configuration (lb config/build run in a copy of this)
   auto/config               the image's settings: Debian 13, Secure Boot, firmware, boot options
+  config/bootloaders/       the boot menu: our entries, a 5-second timeout, the splash
   config/package-lists/     Debian packages on the live system
   config/hooks/normal/      build steps in the chroot: Node.js, the agents, wiring
   config/includes.chroot/   files copied into the live system as they are
     etc/pocketagent/        AGENTS.md (the agent's rules), agents.list (which agents)
     usr/local/bin/pocketagent      the start menu
     usr/local/sbin/pa-diskguard    the disk guard
+    usr/local/bin/pa-remote-help   remote help over SSH
 scripts/                    build.sh, check-iso.sh, test-vm.sh, lint.sh, install-build-deps.sh
 docs/                       research, decisions, this file, the roadmap
 ```
@@ -19,6 +21,8 @@ docs/                       research, decisions, this file, the roadmap
 
 1. Firmware loads shim (signed by Microsoft), shim loads grub (signed by Debian),
    grub loads the kernel (signed by Debian). Legacy BIOS boots through syslinux.
+   Both show pocketagent's boot menu, which starts the first entry after 5 seconds. Its
+   templates in `live/config/bootloaders/` replace live-build's; the fail-safe entry stays.
 2. live-boot mounts the squashfs from the stick and runs the system from RAM.
 3. udev and `pocketagent-diskguard.service` set every disk except the stick read-only.
 4. live-config creates the user `agent` (sudo, no password) and logs it in on every console.
@@ -66,6 +70,38 @@ mistake from becoming data loss:
 The disk guard is a guardrail, not a sandbox: root can lift it with `blockdev --setrw`.
 The rules forbid that. Closing that gap (running the agent without blanket sudo and giving
 it a narrow, audited set of root commands) is on the roadmap.
+
+## Remote help
+
+A helper on another computer can log in over SSH: someone who knows the machine or the
+repair better than the person at the keyboard, or the owner testing a stick. **Remote help
+over SSH** in the menu (`pa-remote-help`) sets it up:
+
+1. The person types the helper's GitHub user name. The menu fetches
+   `https://github.com/NAME.keys` and shows how many keys there are and their fingerprints.
+2. The person confirms they trust the helper. The menu says plainly that the helper gets
+   the same power as the person at the keyboard, sudo included.
+3. The menu locks `agent`'s password (live-config sets a default one), writes the keys to
+   `~/.ssh/authorized_keys`, makes host keys if there are none (`ssh-keygen -A`) and starts
+   `ssh.service`. It shows the machine's IPv4 and IPv6 addresses and the host key
+   fingerprints, for `ssh agent@ADDRESS`.
+
+Picking the item again stops it: it removes the keys, stops the server and ends open
+sessions (`ssh.service` alone leaves them running). A reboot stops it too. The menu and
+`pocketagent status` show whether it is on.
+
+What keeps it narrow:
+
+- openssh-server is on the stick, but not enabled at boot.
+- The image has no SSH host keys: the build removes them, so every stick and every boot
+  gets its own. live-config's openssh-server component makes new ones at boot, in RAM
+  (it also sets `PasswordAuthentication no` in `sshd_config`).
+- `/etc/ssh/sshd_config.d/pocketagent.conf`: keys only, no passwords or
+  keyboard-interactive, no root login, only the user `agent`. sshd reads it before
+  `sshd_config`, so it wins. `pa-remote-help` checks the server's own reading of its
+  settings (`sshd -G`) before it starts it.
+- Only a person at a terminal can start it, and the agent's rules forbid setting up SSH
+  access itself. As with the disk guard, that is a rule, not a wall: the agent has sudo.
 
 ## Secrets
 

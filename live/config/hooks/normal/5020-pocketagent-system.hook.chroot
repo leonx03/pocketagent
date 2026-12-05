@@ -8,6 +8,15 @@ chmod 0644 /etc/profile.d/pocketagent.sh /etc/pocketagent/AGENTS.md /etc/pocketa
 # Disk guard: every disk of the machine starts read-only (docs/architecture.md, "Safety").
 systemctl enable pocketagent-diskguard.service
 
+# Remote help over SSH (docs/architecture.md, "Remote help"): the SSH server is on the
+# stick but off at boot; the menu's pa-remote-help starts it. The image has no host keys,
+# so no two sticks or boots share them: each boot makes its own (live-config does at
+# boot, pa-remote-help runs ssh-keygen -A in case).
+chmod 0755 /usr/local/bin/pa-remote-help
+chmod 0644 /etc/ssh/sshd_config.d/pocketagent.conf
+systemctl disable ssh.service ssh.socket
+rm -f /etc/ssh/ssh_host_*
+
 # The agent's working folder. live-config creates the user from /etc/skel, so
 # ~/work holds the rules under every file name an agent looks for.
 mkdir -p /etc/skel/work/reports

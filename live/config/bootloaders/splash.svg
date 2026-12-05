@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- pocketagent boot menu background, in place of live-build's Debian splash.
+     live-build fills in the @...@ values and renders it for isolinux (640x480)
+     and grub (800x600). The menus sit in the middle; keep the text out of there. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 640 480">
+	<rect width="640" height="480" fill="#11161d"/>
+	<text x="320" y="104" text-anchor="middle" font-family="DejaVu Sans" font-weight="bold" font-size="52" fill="#ffffff">pocketagent</text>
+	<rect x="250" y="122" width="140" height="3" fill="#76a1d0"/>
+	<text x="320" y="154" text-anchor="middle" font-family="DejaVu Sans" font-size="17" fill="#a8b3bf">your AI agent, on a stick</text>
+	<text x="320" y="470" text-anchor="middle" font-family="DejaVu Sans" font-size="11" fill="#6b7682">Debian @VERSION@ (@DISTRIBUTION@), built @YEAR@-@MONTH@-@DAY@</text>
+</svg>

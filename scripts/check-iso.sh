@@ -71,10 +71,39 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
+	# Remote help: the SSH server is there, keys only, off at boot, and without host keys.
+	has /usr/local/bin/pa-remote-help "remote help"
+	has /usr/sbin/sshd "SSH server (openssh-server)"
+	has /etc/ssh/sshd_config.d/pocketagent.conf "SSH settings: keys only, user agent only"
+	if grep -qE '^/etc/systemd/system/[^/]+\.wants/ssh\.(service|socket)$' "$tmp/files"; then
+		bad "the SSH server starts at boot"
+	else
+		ok "the SSH server does not start at boot"
+	fi
+	if grep -q '^/etc/ssh/ssh_host_' "$tmp/files"; then
+		bad "SSH host keys in the image: $(grep '^/etc/ssh/ssh_host_' "$tmp/files" | tr '\n' ' ')"
+	else
+		ok "no SSH host keys in the image"
+	fi
 	echo "== build-info"
 	unsquashfs -cat "$tmp/filesystem.squashfs" etc/pocketagent/build-info 2>/dev/null || bad "no /etc/pocketagent/build-info"
 else
 	bad "no live/filesystem.squashfs in the ISO"
+fi
+
+# 3. Boot menus (live/config/bootloaders): they start on their own, with our boot options.
+if iso_get "$tmp/grub.cfg" /boot/grub/grub.cfg && grep -q '^set timeout=[1-9]' "$tmp/grub.cfg" &&
+	grep -q 'username=agent' "$tmp/grub.cfg" && ! grep -qE '@[A-Z_]+@' "$tmp/grub.cfg"; then
+	ok "UEFI boot menu (grub) starts pocketagent on its own"
+else
+	bad "UEFI boot menu (boot/grub/grub.cfg): no timeout, or the entries are not filled in"
+fi
+if iso_get "$tmp/isolinux.cfg" /isolinux/isolinux.cfg && grep -q '^timeout [1-9]' "$tmp/isolinux.cfg" &&
+	iso_get "$tmp/live.cfg" /isolinux/live.cfg && grep -q 'username=agent' "$tmp/live.cfg" &&
+	! grep -qE '@[A-Z_]+@' "$tmp/live.cfg"; then
+	ok "BIOS boot menu (isolinux) starts pocketagent on its own"
+else
+	bad "BIOS boot menu (isolinux/isolinux.cfg, live.cfg): no timeout, or the entries are not filled in"
 fi
 
 if [ "$failed" -ne 0 ]; then
