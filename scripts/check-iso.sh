@@ -68,6 +68,7 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /etc/pocketagent/AGENTS.md "agent rules"
 	has /etc/skel/work/CLAUDE.md "rules in the agent's working folder"
 	has /usr/local/bin/node "Node.js"
+	has /usr/local/sbin/pa-inventory "machine inventory"
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
