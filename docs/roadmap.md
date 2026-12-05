@@ -11,9 +11,10 @@ detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and 
 - [x] Disk guard: every disk of the machine read-only until a person allows it
 - [x] Rules for the agent (`AGENTS.md`)
 - [x] CI builds the ISO and checks the Secure Boot chain and contents
-- [ ] First green CI build
+- [x] First green CI build
 - [ ] Boots in QEMU with Secure Boot on (`scripts/test-vm.sh`)
-- [ ] Boots on real hardware: one Windows laptop with Secure Boot on, one older BIOS machine
+- [x] Boots on real hardware with Secure Boot on: a Windows desktop ([hardware.md](hardware.md))
+- [ ] Boots on a Windows laptop (Wi-Fi) and on an older BIOS machine
 
 ## M1: first release
 

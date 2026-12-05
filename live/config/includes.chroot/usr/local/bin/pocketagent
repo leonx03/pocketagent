@@ -26,6 +26,11 @@ secure_boot() {
 network() {
 	local state
 	state=$(nmcli -t -f CONNECTIVITY general 2>/dev/null || true)
+	# NetworkManager's cached state lags a few seconds behind a cable that just came up,
+	# so anything short of "full" gets a fresh check, bounded for a network that hangs.
+	if [ "$state" != full ]; then
+		state=$(timeout 5 nmcli -t networking connectivity check 2>/dev/null || echo "$state")
+	fi
 	case $state in
 		full) echo "online" ;;
 		limited | portal) echo "limited ($state): a login page may be in the way" ;;
@@ -91,6 +96,9 @@ show_status() {
 
 menu() {
 	local items choice cmd label
+	# Right after boot NetworkManager may still be bringing up a cable. Wait for its start-up
+	# (quick when there is nothing to connect), so the first status is right.
+	nm-online -s -q -t 15 2>/dev/null || true
 	while true; do
 		items=()
 		while IFS='|' read -r cmd _ label; do
