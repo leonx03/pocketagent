@@ -26,7 +26,8 @@ Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Wi
 2. **Secure Boot**: the pocketagent menu says Secure Boot is on. In a shell (Alt+F2):
    `mokutil --sb-state`.
 3. **Start menu** appears on its own after boot. Note how long it took from the boot menu.
-4. **Wi-Fi**: Network in the menu, connect, then `ping -c 3 deb.debian.org`.
+4. **Network**: a cable connects on its own; for Wi-Fi pick Network in the menu. Then
+   `ping -c 3 deb.debian.org`.
 5. **Disk guard**: `pa-diskguard status` shows every internal disk read-only and the stick
    not; `cat /sys/block/nvme0n1/ro` prints `1`. Do not try a real write on your own
    machine: the CI boot test does that on a spare disk.
@@ -41,8 +42,30 @@ Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Wi
 A Windows partition with BitLocker shows up encrypted on the stick. That is expected; do not
 type the recovery key on the stick for this test.
 
+## Testing from another computer over SSH
+
+Typing the checks on the test machine is slow. The image has no SSH server, but you can add
+one for a test session; it is gone after a reboot. In a shell on the stick, after the
+network is up:
+
+```sh
+sudo passwd -l agent
+sudo apt update
+sudo apt install -y openssh-server
+mkdir -p ~/.ssh
+curl -sL github.com/YOUR-GITHUB-NAME.keys > ~/.ssh/authorized_keys
+hostname -I
+```
+
+The first line comes first: the live user has live-config's default password and
+passwordless sudo, so with a password still set anyone on the network could log in.
+Locked, only your keys get in. Then from your own computer: `ssh agent@ADDRESS`.
+
+If you cannot reach the address, check that no VPN on your computer routes the same
+network range elsewhere (Tailscale with a subnet route for `192.168.1.0/24`, for example).
+
 ## Results
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| "The Samsung" (model to record): AMD graphics, Kingston SNV3S1000G 1 TB and Crucial CT2000P310SSD8 2 TB NVMe | Secure Boot **disabled** in the firmware | pending | 0.1.0-dev.6, CI run 47548945592 | **Boots** (UEFI), but with Secure Boot off: the signed chain is not tested on this machine | pending | **Works**: both NVMe read-only, the stick not. The menu showed "unknown": sbin missing from PATH, fixed in 967e0a8 | GRUB shows Debian's menu and does not boot on its own. amdgpu logs "securedisplay ta ucode is not available": harmless. |
+| MSI PRO B860-P desktop (MS-7E41), the owner's "Samsung": Intel Core Ultra 5 250KF Plus, AMD Radeon RX 9060 XT, 32 GB, Kingston SNV3S1000G 1 TB and Crucial CT2000P310SSD8 2 TB NVMe | AMI BIOS 1.A80 (2025-12-23), UEFI. Secure Boot **disabled** in the firmware | None; wired: Realtek RTL8126 5GbE | 0.1.0-dev.6, CI run 47548945592 | **Boots** (UEFI), but with Secure Boot off: the signed chain is not tested on this machine | No Wi-Fi card. **Ethernet works**: DHCP on its own, online, `ping deb.debian.org` 5 ms | **Works**: both NVMe read-only, the stick not. The menu showed "unknown": sbin missing from PATH, fixed in 967e0a8 | Boot 41 s: firmware 16 s, GRUB 14.5 s (Debian's menu waits for Enter, no timeout), kernel 5 s, userspace 5.6 s. All four agents installed; Claude Code 2.1.337 starts and reaches its sign-in, a long URL to open on another device (input for the QR sign-in). Harmless log noise: ACPI BIOS errors (firmware bugs); adduser says groups powerdev, scanner, bluetooth, debian-tor do not exist (live-config's default groups); amdgpu "securedisplay ta ucode is not available". Checked over SSH, see above. |

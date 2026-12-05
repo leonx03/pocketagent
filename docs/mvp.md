@@ -76,7 +76,7 @@ These come straight after, in this order of priority:
   `POCKETAGENT` partition (see [decision 0002](decisions/0002-encrypted-vault.md)).
 - More Windows playbooks (boot repair from the recovery environment, driver problems) (M4).
 - Narrowing the agent's root access, pinned Debian snapshots and agent versions.
-- Offline model, SSH or LAN sharing, a nicer console (M5).
+- Offline model, SSH or LAN sharing, joining your own tailnet at boot, a nicer console (M5).
 
 ## Risks
 

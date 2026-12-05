@@ -45,6 +45,19 @@ detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and 
 - [ ] Sign in from the phone: QR code for the agent's sign-in link
 - [ ] Nicer console (kmscon), tmux with the agent and a shell side by side
 - [ ] Follow along over SSH or the LAN
+- [ ] **Your own tailnet**: once set up, the stick joins your Tailscale network on its own
+  after the vault is unlocked, wherever you plug it in. You (or an agent on your own
+  computer) then reach it with `tailscale ssh`, without opening a port on a network that is
+  not yours. To decide when it is built:
+  - The Tailscale node state, or a tagged, pre-approved auth key, lives in the encrypted
+    vault ([decision 0002](decisions/0002-encrypted-vault.md)), never in the image. A lost
+    stick is revoked in the Tailscale admin console.
+  - The stick never advertises or accepts subnet routes and is no exit node, so the host
+    machine's network stays out of your tailnet. A tag such as `tag:pocketagent` with
+    tight ACLs limits who may connect.
+  - On after setup, with a menu item to turn it off and its state in `pocketagent status`.
+  - Tailscale itself pinned and checked like Node.js: a fixed version from
+    pkgs.tailscale.com with its checksum.
 - [ ] Offline fallback: a small local model through llama.cpp
 
 ## Ongoing
