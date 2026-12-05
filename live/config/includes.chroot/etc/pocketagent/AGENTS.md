@@ -28,7 +28,7 @@ stick itself is not guarded.
 ## Work order
 
 1. **Identify.** `lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MODEL,SERIAL,MOUNTPOINTS`,
-   `pa-diskguard status`, `sudo smartctl -a`, `sudo nvme smart-log`, `dmidecode`, `lspci`.
+   `pa-diskguard status`, `sudo smartctl -a`, `sudo nvme smart-log`, `sudo dmidecode`, `lspci`.
    Name each disk by model, serial and size, not only by `/dev/sdX`, which can change.
 2. **Diagnose read-only.** Mount read-only and never replay journals:
    - ext4: `mount -o ro,noload`

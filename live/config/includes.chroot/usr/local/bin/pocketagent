@@ -10,6 +10,8 @@ WORK="$HOME/work"
 RULES=/etc/pocketagent/AGENTS.md
 AGENTS=/etc/pocketagent/agents.list
 INFO=/etc/pocketagent/build-info
+# By full path: a normal user's PATH on Debian has no sbin directories.
+DISKGUARD=/usr/local/sbin/pa-diskguard
 
 secure_boot() {
 	local s
@@ -34,7 +36,7 @@ network() {
 status_text() {
 	printf 'Secure Boot: %s\n' "$(secure_boot)"
 	printf 'Network:     %s\n' "$(network)"
-	printf 'Disk guard:  %s\n' "$(pa-diskguard status --short 2>/dev/null || echo unknown)"
+	printf 'Disk guard:  %s\n' "$("$DISKGUARD" status --short 2>/dev/null || echo unknown)"
 }
 
 # Lines "command|package|label" for every agent that is actually installed.
@@ -74,7 +76,7 @@ EOF
 
 show_disks() {
 	clear
-	pa-diskguard status
+	"$DISKGUARD" status
 	echo
 	lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,RO,MOUNTPOINTS
 	echo
