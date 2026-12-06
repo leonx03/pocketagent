@@ -60,6 +60,9 @@ detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and 
   - Tailscale itself pinned and checked like Node.js: a fixed version from
     pkgs.tailscale.com with its checksum.
 - [ ] Offline fallback: a small local model through llama.cpp
+- [ ] **Update the stick from its own menu**: boot into RAM (`toram`) so the stick is free,
+  download the latest release from GitHub, check its checksum and signature, and write it
+  over the stick, keeping the vault partition. No second computer needed.
 
 ## Ongoing
 
