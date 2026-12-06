@@ -117,7 +117,7 @@ for awk_name in mawk gawk; do
 	tested+=("$awk_name")
 done
 if [ "${#tested[@]}" -eq 0 ]; then
-	awk_name=awk
+	awk_name="awk"
 	cases
 	tested=(awk)
 fi
