@@ -69,6 +69,11 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /etc/skel/work/CLAUDE.md "rules in the agent's working folder"
 	has /usr/local/bin/node "Node.js"
 	has /usr/local/sbin/pa-inventory "machine inventory"
+	has /usr/local/bin/pa-qr "sign-in link as QR code (pa-qr)"
+	has /etc/pocketagent/tmux.conf "tmux setup for the agent, with the QR key"
+	has /usr/bin/tmux "tmux"
+	has /usr/bin/qrencode "qrencode"
+	has /usr/share/consolefonts/CyrKoi-Fixed16.psf.gz "console font with half blocks, for the QR code"
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")

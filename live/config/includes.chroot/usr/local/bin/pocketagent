@@ -10,6 +10,7 @@ WORK="$HOME/work"
 RULES=/etc/pocketagent/AGENTS.md
 AGENTS=/etc/pocketagent/agents.list
 INFO=/etc/pocketagent/build-info
+TMUXCONF=/etc/pocketagent/tmux.conf
 # By full path: a normal user's PATH on Debian has no sbin directories.
 DISKGUARD=/usr/local/sbin/pa-diskguard
 INVENTORY=/usr/local/sbin/pa-inventory
@@ -56,18 +57,19 @@ installed_agents() {
 
 pause() { read -r -p "Press Enter to go back to the menu. " _; }
 
-launch() {
-	local cmd=$1
-	mkdir -p "$WORK/reports"
-	if [ "$(network)" != online ]; then
-		whiptail --title pocketagent --yesno \
-			"The machine is not online, and the agents need the internet to sign in and to think.\n\nSet up the network first?" 12 64 && nmtui
-	fi
-	clear
+# The banner, the agent, and a pause so its last words stay on screen. Runs inside tmux.
+run_agent() {
+	local cmd=$1 signin="open the link it shows on your phone or another machine."
+	case ${TMUX:-} in
+		*/pocketagent,*)
+			signin="F11 shows its link as a QR code for your phone.
+  If it then asks for a code, type the one your phone shows."
+			;;
+	esac
 	cat <<EOF
 Starting $cmd in $WORK.
 
-- Sign in when it asks: open the link it shows on your phone or another machine.
+- Sign in when it asks: $signin
   Nothing is stored on the stick; the sign-in is gone after a reboot.
 - The rules it follows: $RULES
 - The machine's disks are read-only. To let the agent write to one, switch to
@@ -79,6 +81,22 @@ EOF
 	echo
 	echo "$cmd exited."
 	pause
+}
+
+launch() {
+	local cmd=$1
+	mkdir -p "$WORK/reports"
+	if [ "$(network)" != online ]; then
+		whiptail --title pocketagent --yesno \
+			"The machine is not online, and the agents need the internet to sign in and to think.\n\nSet up the network first?" 12 64 && nmtui
+	fi
+	clear
+	# In tmux, where F11 shows the sign-in link as a QR code (pa-qr). The session ends with
+	# the agent. If tmux does not start, the agent runs without it.
+	if [ -n "${TMUX:-}" ] ||
+		! tmux -u -L pocketagent -f "$TMUXCONF" new-session -n "$cmd" -c "$WORK" "$0" run "$cmd"; then
+		run_agent "$cmd"
+	fi
 }
 
 show_disks() {
@@ -150,6 +168,7 @@ menu() {
 case ${1:-} in
 	'') menu ;;
 	status) show_status ;;
+	run) run_agent "${2:?usage: pocketagent run AGENT}" ;; # launch() runs this inside tmux
 	-h | --help | help) sed -n '2,7s/^# \{0,1\}//p' "$0" ;;
 	*)
 		sed -n '2,7s/^# \{0,1\}//p' "$0" >&2
