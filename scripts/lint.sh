@@ -11,6 +11,7 @@ files=(
 	live/config/hooks/normal/*.hook.chroot
 	"$inc/usr/local/bin/pocketagent"
 	"$inc/usr/local/sbin/pa-diskguard"
+	"$inc/usr/local/bin/pa-qr"
 	"$inc/etc/profile.d/pocketagent.sh"
 )
 
@@ -51,6 +52,9 @@ if command -v pwsh >/dev/null; then
 else
 	echo "lint.sh: pwsh not installed; PowerShell scripts were not checked"
 fi
+
+# The link search of the QR sign-in key, with mawk as on the stick when it is here.
+bash scripts/test-pa-qr.sh || failed=1
 
 [ "$failed" -eq 0 ] && echo "lint.sh: ok"
 exit "$failed"

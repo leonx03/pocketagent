@@ -9,9 +9,12 @@ live/                       live-build configuration (lb config/build run in a c
   config/hooks/normal/      build steps in the chroot: Node.js, the agents, wiring
   config/includes.chroot/   files copied into the live system as they are
     etc/pocketagent/        AGENTS.md (the agent's rules), agents.list (which agents)
+    etc/pocketagent/tmux.conf      tmux for the agent: the F11 key, the status line
     usr/local/bin/pocketagent      the start menu
+    usr/local/bin/pa-qr            the agent's sign-in link as a QR code
     usr/local/sbin/pa-diskguard    the disk guard
 scripts/                    build.sh, check-iso.sh, test-vm.sh, lint.sh, install-build-deps.sh
+                            test-pa-qr.sh (run by lint.sh)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -24,8 +27,9 @@ docs/                       research, decisions, this file, the roadmap
 4. live-config creates the user `agent` (sudo, no password) and logs it in on every console.
 5. On the first console, `/etc/profile.d/pocketagent.sh` opens the menu: network (nmtui),
    disks, the installed agents, a shell.
-6. Picking an agent starts it in `~/work`, where the rules sit as `AGENTS.md`, `CLAUDE.md`
-   and `GEMINI.md`. The agent asks you to sign in; you open its link on your phone.
+6. Picking an agent starts it in tmux, in `~/work`, where the rules sit as `AGENTS.md`,
+   `CLAUDE.md` and `GEMINI.md`. The agent asks you to sign in; F11 shows its link as a QR
+   code for your phone (see "Signing in").
 
 ## Agents
 
@@ -48,6 +52,65 @@ in `~/work`:
 
 A new agent that reads a different file name needs a line in
 `live/config/hooks/normal/5020-pocketagent-system.hook.chroot`.
+
+## Signing in
+
+The stick has no browser, so you sign in on your phone. The menu starts every agent in
+tmux, on its own socket with `/etc/pocketagent/tmux.conf`, and the session ends with the
+agent. The status line says **F11: sign-in link as QR**. F11 opens a popup over the whole
+screen with `pa-qr`, which:
+
+1. reads the agent's pane (`tmux capture-pane -J -e`), with the lines the terminal wrapped
+   joined;
+2. takes the last http(s) link: from its hyperlink (OSC 8) if the agent printed one,
+   else from the text, joining the parts if the agent cut the link at the right edge
+   itself;
+3. shows it as a QR code (error correction L) with the link as text below it. If it finds
+   no link, or the code does not fit, it says so and shows the link as text.
+
+**Drawing the code on the Linux console.** Claude Code's link is about 430 characters: a
+code of 73 by 73 modules. With two coloured spaces per module (`qrencode -t ANSI`, any
+font) it needs about 80 rows, and a 1080p screen has 67. Half blocks (▀ ▄) put two rows of
+modules in one line, about 40 rows, but the fonts console-setup loads by default do not
+have them (the full block █ they do). So `pa-qr` draws the large code when it fits. Else,
+on the Linux console, it loads console-setup's KOI8-R font (`CyrKoi-Fixed16`, which has
+the half blocks) on that console, with `sudo`, and puts the old font back when you close
+the popup. A 500-character link then fits from 1024 x 768 up. Over SSH, the half blocks
+are used without a font change.
+
+**Why F11.** The Linux console must deliver it to tmux, and no agent may use it. F12 is
+Gemini CLI's debug console; Codex uses F2 to F4 and F7 to F9; opencode uses F2; Claude
+Code uses no function keys. tmux has no prefix key here, because all four agents use
+Ctrl+B.
+
+### The agents
+
+Checked in each agent's docs and source on 2026-12-06 (Claude Code 2.1.337, Codex 0.174.0,
+Gemini CLI 0.72.0, opencode 1.19.6).
+
+| Agent | Sign-in on a console without a browser | Does F11 help? |
+| --- | --- | --- |
+| Claude Code | Shows a link and waits at "Paste code here if prompted". After you sign in, the page on the phone shows a code. | Yes, for the link. The code is long (with a `#` in the middle) and typed by hand. |
+| Codex CLI | `codex login` waits for a redirect to `localhost:1455`, which a phone cannot reach. "Sign in with Device Code" on its sign-in screen, or `codex login --device-auth`, shows a short link and a one-time code to type on the phone. Device code sign-in is in beta; turn it on in ChatGPT's security settings first. Or an API key: `printenv OPENAI_API_KEY \| codex login --with-api-key`. | Yes, with the device code. Nothing to type on the stick. |
+| Gemini CLI | Without a display it prints a link and asks "Enter the authorization code" (5 minutes, 2 tries). Or `GEMINI_API_KEY`. | Yes, for the link. The code is typed by hand, as for Claude Code. |
+| opencode | `/connect`, or `opencode auth login`, per provider. "ChatGPT Pro/Plus (headless)" and GitHub Copilot use a device code; "ChatGPT Pro/Plus (browser)" redirects to localhost and fails from a phone; Anthropic and OpenCode Zen take an API key. | Yes, for the device-code providers. Not for API keys. |
+
+### Known gap: the code back to the stick
+
+Claude Code and Gemini CLI want a code from the phone typed back on the stick, and
+Claude's is long. Today you type it by hand. Two ways out:
+
+1. **A one-time page on the local network.** A second QR code opens
+   `http://ADDRESS:PORT/TOKEN` on the phone, with a random token and one input field. The
+   stick accepts a single line of a strict character set (for Claude: letters, digits,
+   `-`, `_` and `#`), types it into the agent's pane with `tmux send-keys -l`, and closes
+   the port. Small (python3 is on the stick), but the phone must be on the same network
+   (not on mobile data or a guest Wi-Fi that isolates clients), and a port is open for a
+   minute. A code caught on the way is of little use: the sign-in also needs a secret
+   (PKCE) that never leaves the stick.
+2. **No sign-in on the stick at all.** With the vault (MVP work package 6) you sign in once
+   on your own computer, for Claude Code with `claude setup-token`. The QR key stays as the
+   fallback, with the code typed by hand.
 
 ## Safety
 

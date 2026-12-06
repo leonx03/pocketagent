@@ -69,7 +69,8 @@ The image is a hybrid ISO: write it to the whole stick as is. **This erases the 
 Boot from the stick (often F12, F11, Esc or F8 at power-on). A menu opens:
 
 1. **Network:** connect to Wi-Fi if the machine is not on a cable.
-2. **Pick an agent.** It asks you to sign in; open the link on your phone.
+2. **Pick an agent.** It asks you to sign in. Press **F11** (on some laptops Fn+F11) to
+   see its sign-in link as a QR code, and scan it with your phone.
 3. Work. The machine's disks are read-only. When the agent needs to write to one, switch
    to a second console with **Alt+F2** and run `sudo pa-diskguard allow /dev/DISK`.
 
