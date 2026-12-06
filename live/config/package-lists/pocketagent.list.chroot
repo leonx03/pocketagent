@@ -1,0 +1,75 @@
+# Packages of the pocketagent live system (Debian 13 "trixie").
+# Recommends are off (see auto/config), so everything the system needs is named here.
+# Node.js is not here: Debian's is older than the agents need; a hook installs a pinned LTS.
+
+# Live system and console
+user-setup
+sudo
+live-tools
+locales
+console-setup
+keyboard-configuration
+bash-completion
+less
+nano
+vim-tiny
+tmux
+whiptail
+htop
+
+# Network
+network-manager
+wpasupplicant
+iw
+rfkill
+iproute2
+iputils-ping
+bind9-dnsutils
+ca-certificates
+curl
+wget
+openssh-client
+# The SSH server is off at boot; only remote help in the menu starts it.
+openssh-server
+
+# What the agents and their tools use
+git
+xz-utils
+python3
+jq
+ripgrep
+file
+unzip
+zip
+rsync
+qrencode
+
+# Hardware and boot inspection
+pciutils
+usbutils
+lshw
+dmidecode
+smartmontools
+nvme-cli
+hdparm
+mokutil
+efibootmgr
+
+# Disks and filesystems
+parted
+gdisk
+fdisk
+dosfstools
+e2fsprogs
+xfsprogs
+btrfs-progs
+ntfs-3g
+exfatprogs
+cryptsetup
+lvm2
+mdadm
+dislocker
+
+# Recovery
+testdisk
+gddrescue

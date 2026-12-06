@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# pocketagent: the start menu on the stick. Get online, check the disks, pick an agent.
+#
+#   pocketagent           open the menu
+#   pocketagent status    print Secure Boot, network, disk guard, remote help and agent versions
+#   pocketagent --help    this text
+set -uo pipefail
+
+WORK="$HOME/work"
+RULES=/etc/pocketagent/AGENTS.md
+AGENTS=/etc/pocketagent/agents.list
+INFO=/etc/pocketagent/build-info
+TMUXCONF=/etc/pocketagent/tmux.conf
+# By full path: a normal user's PATH on Debian has no sbin directories.
+DISKGUARD=/usr/local/sbin/pa-diskguard
+INVENTORY=/usr/local/sbin/pa-inventory
+
+secure_boot() {
+	local s
+	s=$(mokutil --sb-state 2>/dev/null | head -n1)
+	case $s in
+		*enabled*) echo "on" ;;
+		*disabled*) echo "off" ;;
+		*) echo "not reported (legacy BIOS or no EFI variables)" ;;
+	esac
+}
+
+network() {
+	local state
+	state=$(nmcli -t -f CONNECTIVITY general 2>/dev/null || true)
+	# NetworkManager's cached state lags a few seconds behind a cable that just came up,
+	# so anything short of "full" gets a fresh check, bounded for a network that hangs.
+	if [ "$state" != full ]; then
+		state=$(timeout 5 nmcli -t networking connectivity check 2>/dev/null || echo "$state")
+	fi
+	case $state in
+		full) echo "online" ;;
+		limited | portal) echo "limited ($state): a login page may be in the way" ;;
+		*) echo "offline" ;;
+	esac
+}
+
+status_text() {
+	printf 'Secure Boot: %s\n' "$(secure_boot)"
+	printf 'Network:     %s\n' "$(network)"
+	printf 'Disk guard:  %s\n' "$("$DISKGUARD" status --short 2>/dev/null || echo unknown)"
+	printf 'Remote help: %s\n' "$(pa-remote-help status --short 2>/dev/null || echo unknown)"
+}
+
+# Lines "command|package|label" for every agent that is actually installed.
+installed_agents() {
+	grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$AGENTS" 2>/dev/null |
+		while IFS='|' read -r cmd pkg label; do
+			command -v "$cmd" >/dev/null && echo "$cmd|$pkg|$label"
+		done
+}
+
+pause() { read -r -p "Press Enter to go back to the menu. " _; }
+
+# The banner, the agent, and a pause so its last words stay on screen. Runs inside tmux.
+run_agent() {
+	local cmd=$1 signin="open the link it shows on your phone or another machine."
+	case ${TMUX:-} in
+		*/pocketagent,*)
+			signin="F11 shows its link as a QR code for your phone.
+  If it then asks for a code, type the one your phone shows."
+			;;
+	esac
+	cat <<EOF
+Starting $cmd in $WORK.
+
+- Sign in when it asks: $signin
+  Nothing is stored on the stick; the sign-in is gone after a reboot.
+- The rules it follows: $RULES
+- The machine's disks are read-only. To let the agent write to one, switch to
+  a second console with Alt+F2 and run there: sudo pa-diskguard allow /dev/DISK
+- Reports go to $WORK/reports.
+
+EOF
+	(cd "$WORK" && "$cmd")
+	echo
+	echo "$cmd exited."
+	pause
+}
+
+launch() {
+	local cmd=$1
+	mkdir -p "$WORK/reports"
+	if [ "$(network)" != online ]; then
+		whiptail --title pocketagent --yesno \
+			"The machine is not online, and the agents need the internet to sign in and to think.\n\nSet up the network first?" 12 64 && nmtui
+	fi
+	clear
+	# In tmux, where F11 shows the sign-in link as a QR code (pa-qr). The session ends with
+	# the agent. If tmux does not start, the agent runs without it.
+	if [ -n "${TMUX:-}" ] ||
+		! tmux -u -L pocketagent -f "$TMUXCONF" new-session -n "$cmd" -c "$WORK" "$0" run "$cmd"; then
+		run_agent "$cmd"
+	fi
+}
+
+show_disks() {
+	clear
+	"$DISKGUARD" status
+	echo
+	lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,RO,MOUNTPOINTS
+	echo
+	pause
+}
+
+# Write the read-only machine report and show it. pa-inventory prints the report's path.
+show_inventory() {
+	local report
+	clear
+	echo "Writing the machine inventory (read-only). A slow disk can make this take a minute."
+	echo
+	if report=$(sudo "$INVENTORY"); then
+		less "$report"
+	else
+		echo
+		echo "pa-inventory failed."
+		pause
+	fi
+}
+
+show_status() {
+	status_text
+	echo
+	if [ -f "$INFO" ]; then cat "$INFO"; fi
+}
+
+menu() {
+	local items choice cmd label
+	# Right after boot NetworkManager may still be bringing up a cable. Wait for its start-up
+	# (quick when there is nothing to connect), so the first status is right.
+	nm-online -s -q -t 15 2>/dev/null || true
+	while true; do
+		items=()
+		while IFS='|' read -r cmd _ label; do
+			items+=("$cmd" "$label")
+		done < <(installed_agents)
+		items+=(
+			network "Connect to Wi-Fi or check the network"
+			remote "Remote help over SSH: let a helper log in, or stop it"
+			disks "Show the disks and the disk guard"
+			inventory "Machine inventory: a read-only report"
+			shell "Open a shell (type 'pocketagent' to come back)"
+			poweroff "Shut down"
+		)
+		choice=$(whiptail --title "pocketagent" --notags --menu "$(status_text)" 22 72 11 \
+			"${items[@]}" 3>&1 1>&2 2>&3) || choice=shell
+		case $choice in
+			network) nmtui ;;
+			remote) pa-remote-help ;;
+			disks) show_disks ;;
+			inventory) show_inventory ;;
+			shell)
+				clear
+				echo "Type 'pocketagent' to open the menu again."
+				return 0
+				;;
+			poweroff) sudo systemctl poweroff ;;
+			*) launch "$choice" ;;
+		esac
+	done
+}
+
+case ${1:-} in
+	'') menu ;;
+	status) show_status ;;
+	run) run_agent "${2:?usage: pocketagent run AGENT}" ;; # launch() runs this inside tmux
+	-h | --help | help) sed -n '2,7s/^# \{0,1\}//p' "$0" ;;
+	*)
+		sed -n '2,7s/^# \{0,1\}//p' "$0" >&2
+		exit 2
+		;;
+esac

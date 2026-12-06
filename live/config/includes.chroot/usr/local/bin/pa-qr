@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# pa-qr: show the agent's sign-in link as a QR code, to open it on a phone.
+# F11 in the agent's tmux runs it in a popup over the whole screen
+# (/etc/pocketagent/tmux.conf). It takes the last http(s) link in the agent's pane,
+# also when the link wraps over several lines.
+#
+#   pa-qr [PANE [TTY]]    show the link; by default from the agent the menu started
+#   pa-qr --find WIDTH    print the last link in pane text read from stdin (for tests);
+#                         WIDTH is the width of the pane in columns
+set -euo pipefail
+
+SOCKET=pocketagent # the menu runs the agent on this tmux socket (tmux -L)
+HISTORY=200        # lines above the screen to search as well
+# Half blocks (U+2580, U+2584) put two rows of the code in one line of text. The fonts
+# console-setup loads by default do not have them; its KOI8-R font does.
+HALF_FONT=/usr/share/consolefonts/CyrKoi-Fixed16.psf.gz
+
+# The last http(s) link in `tmux capture-pane -p -J -e` output on stdin. -J joins the
+# lines the terminal wrapped. A hyperlink (OSC 8) gives the whole address, also when the
+# agent cut its text in lines itself. Without one, a link that runs to the right edge
+# and goes on at the start of the next line was cut by the agent, and the parts are joined.
+find_link() {
+	LC_ALL=C awk -v W="$1" '
+	BEGIN {
+		esc = "\033"; bel = "\007"; cont = "[\200-\277]"
+		osc = esc "\\][^" esc bel "]*(" esc "\\\\|" bel ")"
+		csi = esc "\\[[0-9;:<=>?]*[ -/]*[@-~]"
+		osc8 = esc "\\]8;[^;" esc bel "]*;[^" esc bel "]*"
+		uc = "[-A-Za-z0-9._~:/?#@!$&*+,;=%]"
+		link = "https?://" uc "+"
+		whole_link = "^" link "$"
+		whole_part = "^" uc "+$"
+	}
+	function strip(s) {
+		gsub(osc, "", s)
+		gsub(csi, "", s)
+		gsub(esc ".", "", s)
+		return s
+	}
+	# The address of the last http(s) hyperlink on the line, or "".
+	function hyperlink(s,    u, r) {
+		r = ""
+		while (match(s, osc8)) {
+			u = substr(s, RSTART, RLENGTH)
+			s = substr(s, RSTART + RLENGTH)
+			sub(/^[^;]*;[^;]*;/, "", u)
+			if (u ~ whole_link) r = u
+		}
+		return r
+	}
+	# Does the text reach the right edge of the pane? Counts characters, not bytes.
+	function at_edge(s,    c) {
+		sub(/[ \t]+$/, "", s)
+		gsub(cont, "", s)
+		c = length(s)
+		if (W < 8 || c == 0) return 0
+		return (c - 1) % W + 1 >= W - 3
+	}
+	{ line[++n] = $0 }
+	END {
+		url = ""
+		for (i = 1; i <= n; i++) {
+			u = hyperlink(line[i])
+			if (u != "") { url = u; continue }
+			t = strip(line[i])
+			s = t; u = ""
+			while (match(s, link)) {
+				u = substr(s, RSTART, RLENGTH)
+				s = substr(s, RSTART + RLENGTH)
+			}
+			if (u == "") continue
+			# s is the text after the link. Join the next lines while the link was cut.
+			while (s ~ /^[ \t]*$/ && at_edge(t) && i < n) {
+				t = strip(line[i + 1])
+				p = t
+				sub(/^[ \t]+/, "", p)
+				sub(/[ \t]+$/, "", p)
+				if (p !~ whole_part || p ~ /^https?:/) break
+				u = u p
+				i++
+			}
+			url = u
+		}
+		sub(/[.,;:!?*]+$/, "", url)
+		if (url != "") print url
+	}'
+}
+
+tmux_() { tmux -L "$SOCKET" "$@"; }
+cls() { printf '\033[H\033[2J'; }
+wait_key() { read -rsn1 _ || true; }
+
+# Lines of text, then wait for a key.
+say() {
+	cls
+	printf '%s\n' "$@"
+	printf '\nPress any key to close.'
+	wait_key
+}
+
+# Does the code fit with a margin of $2 modules, and the text below it? ANSI draws a
+# module as two coloured spaces; ANSIUTF8 puts two rows in one line with half blocks.
+fits() {
+	local n=$((size + 2 * $2))
+	case $1 in
+		ANSI) ((n + text <= rows && 2 * n <= cols)) ;;
+		ANSIUTF8) (((n + 1) / 2 + text <= rows && n <= cols)) ;;
+	esac
+}
+
+# On the Linux console, load a font with half blocks while the code is on screen, and
+# put the old font back afterwards. Root, because the console is not this popup's own.
+half_blocks() {
+	case $console in
+		/dev/tty[0-9]*) ;;
+		*) return 0 ;; # a terminal program, over SSH for example: its fonts have them
+	esac
+	[ -r "$HALF_FONT" ] || return 1
+	saved=$(mktemp)
+	if sudo -n setfont -C "$console" -O "$saved" "$HALF_FONT" 2>/dev/null; then
+		trap 'sudo -n setfont -C "$console" "$saved" 2>/dev/null || true; rm -f "$saved"' EXIT
+		trap 'exit 1' HUP INT TERM
+		return 0
+	fi
+	rm -f "$saved"
+	return 1
+}
+
+# The code, with the link as text below it.
+show() {
+	cls
+	qrencode -t "$1" -l L -m "$2" -o - "$url"
+	printf '\n%s\n\n%s' "$url" "Scan the code with your phone's camera. Press any key to close."
+	wait_key
+}
+
+main() {
+	local pane=${1:-} target=() width url size rows cols text m why=""
+	console=${2:-$(tty 2>/dev/null || true)}
+	if [ -n "$pane" ]; then target=(-t "$pane"); fi
+	command -v qrencode >/dev/null || { say "qrencode is not installed."; exit 1; }
+	if ! width=$(tmux_ display-message -p "${target[@]}" '#{pane_width}' 2>/dev/null); then
+		say "No agent is running. Start one from the pocketagent menu."
+		exit 1
+	fi
+	url=$(tmux_ capture-pane -p -J -e -S "-$HISTORY" "${target[@]}" | find_link "$width")
+	if [ -z "$url" ]; then
+		say "No link in the agent's window yet." \
+			"Wait until the agent shows its sign-in link, then press F11 again."
+		return 0
+	fi
+	# Error correction level L: the smallest code, still fine on a screen.
+	if ! size=$(qrencode -t ASCII -l L -m 0 -o - "$url" 2>/dev/null | wc -l) || [ "$size" -eq 0 ]; then
+		say "This link is too long for a QR code. Type it on your phone:" "" "$url"
+		return 0
+	fi
+	read -r rows cols < <(stty size 2>/dev/null || echo 24 80)
+	text=$(((${#url} + cols - 1) / cols + 3)) # a blank line, the link, a blank line, the hint
+
+	# Large modules scan best; a margin of 4 is the standard, 2 still works.
+	for m in 4 2; do
+		if fits ANSI "$m"; then
+			show ANSI "$m"
+			return 0
+		fi
+	done
+	for m in 4 2; do
+		if fits ANSIUTF8 "$m"; then
+			if half_blocks; then
+				show ANSIUTF8 "$m"
+				return 0
+			fi
+			why="It fits only with half-block characters, and this console has no font with them."
+			break
+		fi
+	done
+	say "The QR code for this link does not fit on this screen ($cols x $rows characters)." \
+		${why:+"$why"} "" "Type the link on your phone:" "" "$url"
+}
+
+case ${1:-} in
+	--find) find_link "${2:-0}" ;;
+	-h | --help) sed -n '2,9s/^# \{0,1\}//p' "$0" ;;
+	*) main "$@" ;;
+esac
