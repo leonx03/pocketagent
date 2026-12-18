@@ -118,7 +118,7 @@ function Invoke-WriteStick {
     }
     Write-Host "  SHA-256 $hash"
 
-    $candidates = Get-StickCandidates
+    $candidates = @(Get-StickCandidates)
     if ($candidates.Count -eq 0) { throw 'no USB stick found: plug one in and run this again' }
     Write-Host ''
     Write-Host 'USB disks:'
