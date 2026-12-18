@@ -1,0 +1,31 @@
+pocketagent: your AI agent, on a stick
+https://github.com/leonx03/pocketagent
+
+This drive is the stick's POCKETAGENT partition. It holds the encrypted vault with
+your sign-ins, and the program that sets it up.
+
+Set up the vault on your own computer
+-------------------------------------
+Windows:  open the folder setup and double-click pocketagent-setup.exe
+macOS:    in Terminal:  /Volumes/POCKETAGENT/setup/pocketagent-setup-macos-arm64
+          (an Intel Mac: pocketagent-setup-macos-amd64)
+Linux:    in a terminal: /path/to/POCKETAGENT/setup/pocketagent-setup-linux-amd64
+
+It creates the vault with a passphrase of six random words, shown once: write it
+down or keep it in your password manager. Then it stores your Claude Code token
+(from `claude setup-token`). Run it with `help` for the other commands.
+
+On the target machine
+---------------------
+Boot from the stick. The menu asks to unlock the vault: type the passphrase, and
+the agents start signed in. The decrypted sign-ins stay in RAM only and are gone
+when you lock the vault or shut down.
+
+What is on this drive
+---------------------
+POCKETAGENT.txt   this file
+setup/            pocketagent-setup for Windows, macOS and Linux
+vault/            (after setup) the vault: everything in it is encrypted
+
+Lost the stick? Revoke the tokens at each provider (for Claude Code: claude.ai,
+Settings). Forgot the passphrase? The vault cannot be opened; set up a new one.

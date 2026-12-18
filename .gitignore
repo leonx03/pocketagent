@@ -3,6 +3,7 @@
 /build/
 *.iso
 *.iso.sha256
+/setup/dist/
 
 # Editors and OS
 .vscode/

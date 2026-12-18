@@ -36,10 +36,11 @@ Windows, macOS and Linux. It holds:
 
 ```
 POCKETAGENT/
+  POCKETAGENT.txt             what the drive is; pocketagent-setup looks for it
   setup/                      pocketagent-setup for Windows, macOS and Linux
   vault/identity.age          the vault key, encrypted with your passphrase
   vault/recipient.txt         the matching public key (not secret)
-  vault/secrets.age           tokens, API keys and agents' credential files
+  vault/secrets/NAME.age      one file per token or API key (amended 2026-12-18)
   reports/*.md.age            reports, each encrypted
 ```
 
@@ -123,6 +124,14 @@ Limits that bound the damage of a leaked token:
 - For API keys, set a spending limit at the provider.
 - A lost-stick checklist: revoke each key or token at every provider whose agent was signed
   in. To be written per provider and verified.
+
+## Amendment, 2026-12-18: one file per secret
+
+The first build stores each secret in its own file, `vault/secrets/NAME.age`, instead of
+one `secrets.age`. Adding or replacing a token then needs only the public key, on your
+computer as well as on the stick, without decrypting the others first. File names show
+which agents are signed in; that was already visible from the sizes. Credential files of
+agents (when they come) get their own files the same way.
 
 ## Alternatives considered
 

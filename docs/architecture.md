@@ -16,8 +16,11 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/sbin/pa-diskguard    the disk guard
     usr/local/sbin/pa-inventory    the machine inventory, a read-only report
     usr/local/bin/pa-remote-help   remote help over SSH
-scripts/                    build.sh, check-iso.sh, test-vm.sh, lint.sh, install-build-deps.sh
-                            test-pa-qr.sh (run by lint.sh)
+    usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up
+setup/                      pocketagent-setup (Go): creates and unlocks the vault
+stick/                      files for the POCKETAGENT partition (POCKETAGENT.txt)
+scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
+                            install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -31,7 +34,8 @@ docs/                       research, decisions, this file, the roadmap
 3. udev and `pocketagent-diskguard.service` set every disk except the stick read-only.
 4. live-config creates the user `agent` (sudo, no password) and logs it in on every console.
 5. On the first console, `/etc/profile.d/pocketagent.sh` opens the menu: network (nmtui),
-   disks, the installed agents, a shell.
+   disks, the installed agents, a shell. A stick with a locked vault first offers to unlock
+   it (see "The vault").
 6. Picking an agent starts it in tmux, in `~/work`, where the rules sit as `AGENTS.md`,
    `CLAUDE.md` and `GEMINI.md`. The agent asks you to sign in; F11 shows its link as a QR
    code for your phone (see "Signing in").
@@ -113,9 +117,9 @@ Claude's is long. Today you type it by hand. Two ways out:
    (not on mobile data or a guest Wi-Fi that isolates clients), and a port is open for a
    minute. A code caught on the way is of little use: the sign-in also needs a secret
    (PKCE) that never leaves the stick.
-2. **No sign-in on the stick at all.** With the vault (MVP work package 6) you sign in once
+2. **No sign-in on the stick at all.** With the vault (see "The vault") you sign in once
    on your own computer, for Claude Code with `claude setup-token`. The QR key stays as the
-   fallback, with the code typed by hand.
+   fallback, with the code typed by hand. **Built**; option 1 is not.
 
 ## Safety
 
@@ -192,14 +196,61 @@ What keeps it narrow:
 
 ## Secrets
 
-No keys, tokens or personal data are in the image. Each agent signs in at runtime, the
-sign-in lives in RAM and is gone after a reboot.
+No keys, tokens or personal data are in the image. Your sign-ins live only in the
+encrypted vault on your own stick (below); without one, each agent signs in at runtime and
+the sign-in is gone after a reboot.
+
+## The vault
+
+Design and reasons: [decision 0002](decisions/0002-encrypted-vault.md).
+
+**The partition.** `build.sh` appends a 256 MiB FAT32 partition labelled `POCKETAGENT`
+after the ISO image (`xorriso -boot_image any replay -append_partition N 0x0c`, in the
+first free MBR slot). Written to a stick, Windows, macOS and Linux show it as a drive:
+
+```
+POCKETAGENT.txt             what this drive is, in plain words (from stick/)
+setup/pocketagent-setup-*   the tool for Windows, macOS (arm64, amd64) and Linux
+vault/identity.age          after setup: the vault key, encrypted with the passphrase
+vault/recipient.txt         its public key, age1pq1... (not secret)
+vault/secrets/NAME.age      one file per secret, encrypted to the public key
+```
+
+**pocketagent-setup** (`setup/`, Go, built by `scripts/build-setup.sh` and the CI job
+`setup`) is the only code that touches the vault, the same program on your computer and on
+the stick. The vault key is an age 1.4 post-quantum hybrid identity (ML-KEM-768 + X25519),
+encrypted with the passphrase through age's scrypt at work factor 2^19. The passphrase is
+six random words from the EFF long list, shown once; `--own` takes your own after a
+strength check (five words, 25 characters). Secrets are encrypted to the public key, so
+adding one needs no passphrase. Started without arguments (a double click on Windows) it
+creates the vault and asks for the Claude Code token; `claude setup-token` runs from it
+when Claude Code is installed. Passphrases and tokens go into its own prompt without echo;
+without a terminal it refuses (`--stdin` is for tests).
+
+| Secret | Environment variable | Agent |
+| --- | --- | --- |
+| `claude` | `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code |
+| `anthropic` | `ANTHROPIC_API_KEY` | opencode |
+| `openai` | `OPENAI_API_KEY` | Codex CLI, opencode |
+| `gemini` | `GEMINI_API_KEY` | Gemini CLI |
+
+**On the stick.** `pa-vault` finds the `POCKETAGENT` partition on the boot disk (the disk
+guard leaves that disk writable), mounts it at `/run/pocketagent/stick` for the user only,
+and runs `pocketagent-setup unlock`, which decrypts every secret into
+`/run/pocketagent/secrets` (RAM, 0700, a file 0600 per variable). The menu offers that
+once at start, has a "Vault" item (unlock, lock, set up, add), and starts each agent with
+only its own variables from that folder (`pa-vault env AGENT`). Lock, and the menu's shut
+down, delete the decrypted files.
+
+**Not built yet** (MVP work package 6, the rest): encrypting reports to the vault,
+writing refreshed credential files back, an agent setup skill on the partition, and a
+check on real hardware that Windows and macOS mount the appended partition.
 
 ## The stick (planned)
 
 | Partition | Purpose |
 | --- | --- |
 | pocketagent | the ISO image, written as is (read-only) |
-| POCKETAGENT-DATA (FAT32) | readable from Windows and macOS: settings, Wi-Fi, reports |
+| POCKETAGENT (FAT32) | readable from Windows and macOS: the vault and its setup tool (**built**, see "The vault"); later settings, Wi-Fi, reports |
 | persistence (ext4, optionally LUKS) | `~/work` and sign-ins across boots (live-boot persistence) |
 | (optional) installer | a Windows or Linux installer |

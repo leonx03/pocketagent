@@ -11,6 +11,9 @@ stick* are in `live/config/includes.chroot/etc/pocketagent/AGENTS.md`; do not mi
   scripts belong in the file list of `scripts/lint.sh`.
 - A new agent: a line in `agents.list`, and make sure it reads the rules (the table in
   `docs/architecture.md`). `scripts/check-iso.sh` checks every listed agent.
+- `setup/` is pocketagent-setup in Go (the vault, decision 0002): `gofmt`, `go vet` and
+  `go test` must pass; CI runs them. The image build needs `setup/dist` from
+  `scripts/build-setup.sh`.
 - Never weaken the disk guard or Secure Boot to make something work. Ask instead.
 - Never put keys, tokens or personal data in the repository or the image.
 - Docs and code comments are in English.
