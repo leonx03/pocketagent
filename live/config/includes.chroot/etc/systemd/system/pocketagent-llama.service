@@ -1,0 +1,25 @@
+# The local model (decision 0008): llama-server with the model "Local model" in the menu
+# picked. pa-model writes /run/pocketagent/llama.env and starts this; it is not enabled at
+# boot. It listens on 127.0.0.1 only, and --offline keeps it from fetching anything.
+[Unit]
+Description=pocketagent local model (llama-server, Vulkan)
+ConditionPathExists=/run/pocketagent/llama.env
+
+[Service]
+Type=simple
+User=agent
+# /dev/dri/renderD*: the graphics card, for Vulkan.
+SupplementaryGroups=render video
+EnvironmentFile=/run/pocketagent/llama.env
+ExecStart=/usr/local/bin/llama-server --model ${PA_MODEL_FILE} --alias local \
+	--host 127.0.0.1 --port 8080 --ctx-size ${PA_CTX} --parallel 1 \
+	--jinja --no-webui --offline
+Restart=no
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

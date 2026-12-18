@@ -2,7 +2,7 @@
 # pocketagent: the start menu on the stick. Get online, check the disks, pick an agent.
 #
 #   pocketagent           open the menu
-#   pocketagent status    print Secure Boot, network, disk guard, remote help, vault, VPN and agent versions
+#   pocketagent status    print Secure Boot, network, disk guard, remote help, vault, VPN, local model and agent versions
 #   pocketagent --help    this text
 set -uo pipefail
 
@@ -15,6 +15,7 @@ TMUXCONF=/etc/pocketagent/tmux.conf
 DISKGUARD=/usr/local/sbin/pa-diskguard
 INVENTORY=/usr/local/sbin/pa-inventory
 VAULT=/usr/local/bin/pa-vault
+MODEL=/usr/local/bin/pa-model
 
 secure_boot() {
 	local s
@@ -47,6 +48,7 @@ status_text() {
 	printf 'Disk guard:  %s\n' "$("$DISKGUARD" status --short 2>/dev/null || echo unknown)"
 	printf 'Remote help: %s\n' "$(pa-remote-help status --short 2>/dev/null || echo unknown)"
 	printf 'Vault:       %s\n' "$("$VAULT" status --short 2>/dev/null || echo unknown)"
+	printf 'Local model: %s\n' "$("$MODEL" status --short 2>/dev/null || echo unknown)"
 	printf 'VPN:         %s\n' "$(pa-vpn status --short 2>/dev/null || echo unknown)"
 }
 
@@ -61,8 +63,27 @@ installed_agents() {
 pause() { read -r -p "Press Enter to go back to the menu. " _; }
 
 # The banner, the agent, and a pause so its last words stay on screen. Runs inside tmux.
+# With "local" as the second argument the agent uses the local model (pa-model), not its
+# provider's: no sign-in, no network.
 run_agent() {
-	local cmd=$1 signin="when it asks, open the link it shows on your phone or another machine." from_vault=
+	local cmd=$1 mode=${2:-} signin="when it asks, open the link it shows on your phone or another machine." from_vault=
+	if [ "$mode" = local ]; then
+		cat <<EOF
+Starting $cmd in $WORK, with the local model on this machine ($("$MODEL" status --short)).
+
+- No sign-in and no network needed. Smaller than the online models: give it small steps.
+- The rules it follows: $RULES
+- The machine's disks are read-only. To let the agent write to one, switch to
+  a second console with Alt+F2 and run there: sudo pa-diskguard allow /dev/DISK
+- Reports go to $WORK/reports.
+
+EOF
+		(cd "$WORK" && "$MODEL" exec-agent "$cmd")
+		echo
+		echo "$cmd exited."
+		pause
+		return 0
+	fi
 	case ${TMUX:-} in
 		*/pocketagent,*)
 			signin="when it asks, F11 shows its link as a QR code for your phone.
@@ -96,9 +117,9 @@ EOF
 }
 
 launch() {
-	local cmd=$1
+	local cmd=$1 mode=${2:-}
 	mkdir -p "$WORK/reports"
-	if [ "$(network)" != online ]; then
+	if [ "$mode" != local ] && [ "$(network)" != online ]; then
 		whiptail --title pocketagent --yesno \
 			"The machine is not online, and the agents need the internet to sign in and to think.\n\nSet up the network first?" 12 64 && nmtui
 	fi
@@ -106,8 +127,8 @@ launch() {
 	# In tmux, where F11 shows the sign-in link as a QR code (pa-qr). The session ends with
 	# the agent. If tmux does not start, the agent runs without it.
 	if [ -n "${TMUX:-}" ] ||
-		! tmux -u -L pocketagent -f "$TMUXCONF" new-session -n "$cmd" -c "$WORK" "$0" run "$cmd"; then
-		run_agent "$cmd"
+		! tmux -u -L pocketagent -f "$TMUXCONF" new-session -n "$cmd" -c "$WORK" "$0" run "$cmd" "$mode"; then
+		run_agent "$cmd" "$mode"
 	fi
 }
 
@@ -183,6 +204,12 @@ menu() {
 		while IFS='|' read -r cmd _ label; do
 			items+=("$cmd" "$label")
 		done < <(installed_agents)
+		# With a local model loaded, the agents that can use it get a second entry.
+		if "$MODEL" running 2>/dev/null; then
+			while IFS='|' read -r cmd _ label; do
+				case $cmd in opencode | codex) items+=("$cmd@local" "${label%% (*}, with the local model") ;; esac
+			done < <(installed_agents)
+		fi
 		items+=(
 			network "Connect to Wi-Fi or check the network"
 			vault "Vault: unlock, lock or set up your sign-ins"
@@ -191,6 +218,7 @@ menu() {
 			disks "Show the disks and the disk guard"
 			inventory "Machine inventory: a read-only report"
 			workshop "Hardware workshop: health check, stress tests, specs"
+			local "Local model on this machine's graphics card: pick, load, stop"
 			layout "Prepare the stick's free space for installers and models"
 			installers "Installers: start Windows, Ubuntu, Debian or Omarchy setup"
 			shell "Open a shell (type 'pocketagent' to come back)"
@@ -206,6 +234,8 @@ menu() {
 			disks) show_disks ;;
 			inventory) show_inventory ;;
 			workshop) workshop ;;
+			local) "$MODEL" || pause ;;
+			*@local) launch "${choice%@local}" local ;;
 			layout)
 				clear
 				pa-layout || true
@@ -230,7 +260,7 @@ menu() {
 case ${1:-} in
 	'') menu ;;
 	status) show_status ;;
-	run) run_agent "${2:?usage: pocketagent run AGENT}" ;; # launch() runs this inside tmux
+	run) run_agent "${2:?usage: pocketagent run AGENT}" "${3:-}" ;; # launch() runs this inside tmux
 	-h | --help | help) sed -n '2,7s/^# \{0,1\}//p' "$0" ;;
 	*)
 		sed -n '2,7s/^# \{0,1\}//p' "$0" >&2

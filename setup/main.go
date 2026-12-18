@@ -30,6 +30,8 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup passwd          change the passphrase
   pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
   pocketagent-setup layout plan     show that layout without changing anything
+  pocketagent-setup models          local models on PA-DATA: list, get, verify (models help)
+  pocketagent-setup windows         tick what a fresh Windows from the stick does (answer file on PA-WINDOWS; also: plan, remove)
   pocketagent-setup installers      put Windows 11, Ubuntu, Debian and Omarchy installers in the slots
                                     (installers help: every way, with downloads checked)
   pocketagent-setup reports         read the reports from the target machines: decrypts them
@@ -71,6 +73,14 @@ func isWindows() bool { return runtime.GOOS == "windows" }
 
 func main() {
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	// models has flags of its own (decision 0008), so it skips the global ones.
+	if len(os.Args) > 1 && os.Args[1] == "models" {
+		if err := cmdModels(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "pocketagent-setup:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	args := parseArgs(os.Args[1:])
 	if err := run(args); err != nil {
 		fmt.Fprintln(os.Stderr, "pocketagent-setup:", err)
@@ -166,6 +176,8 @@ func run(args []string) error {
 		return cmdUnlock(v)
 	case "layout":
 		return cmdLayout(stick, args[1:])
+	case "windows":
+		return cmdWindows(stick, args[1:])
 	case "installers":
 		if len(args) > 1 && args[1] == "help" {
 			fmt.Println(installersUsage)

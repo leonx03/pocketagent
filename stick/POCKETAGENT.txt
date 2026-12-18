@@ -20,6 +20,10 @@ opencode) and ask it to set up the stick. It follows .claude/skills/pocketagent-
 you still type the passphrase and tokens into pocketagent-setup yourself, never into
 the agent.
 
+A fresh Windows from the stick, debloated: run `pocketagent-setup windows` and tick
+what it should do. It writes autounattend.xml to the PA-WINDOWS drive; nothing is
+hidden, and Windows Setup still asks which disk to use.
+
 On the target machine
 ---------------------
 Boot from the stick. The menu asks to unlock the vault: type the passphrase, and

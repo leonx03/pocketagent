@@ -43,6 +43,22 @@ Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Wi
 A Windows partition with BitLocker shows up encrypted on the stick. That is expected; do not
 type the recovery key on the stick for this test.
 
+## The local model
+
+With a stick that has `PA-DATA` (decision 0003), Secure Boot on:
+
+1. **The card**: menu → "Local model". The first line names the graphics card and its
+   memory. No card, or the wrong memory? `pa-model gpus` and `vulkaninfo --summary` in a
+   shell; with NVIDIA also `sudo dmesg | grep -i -e nouveau -e gsp`.
+2. **The advice**: which models say fits, tight, partly. Does that match the card?
+3. **Load**: pick one that fits (download it on the stick, or at home with
+   `pocketagent-setup models get ID`). Note how long loading takes, and from
+   `pa-model status` how many layers went to the GPU.
+4. **Offline**: unplug the network, start "opencode, with the local model", ask a small
+   question. Then the same with Codex.
+5. **Speed**: `sudo journalctl -u pocketagent-llama | grep 'tokens per second' | tail -n 2`.
+6. **Stop**: "Local model" → stop. The menu's status says off.
+
 ## Testing from another computer over SSH
 
 Typing the checks on the test machine is slow. Let yourself in over SSH instead, once the
@@ -120,6 +136,31 @@ With the stick laid out (`pocketagent-setup layout`) and the installers on it
 5. Windows: `pocketagent-setup installers` prints which CA signs its boot manager. Does
    Setup get past "Where do you want to install Windows?" with the split `install.swm`?
 6. Only if you decide to: Secure Boot off, Omarchy's installer starts; Secure Boot back on.
+
+## A fresh Windows from the stick
+
+For `pocketagent-setup windows` ([decision 0009](decisions/0009-fresh-windows-answer-file.md)).
+First in a Windows 11 VM, then on a real PC. In a VM without the stick: put
+`autounattend.xml` on a small second virtual disk or a virtual floppy (FAT), next to
+Microsoft's ISO.
+
+1. At home: `pocketagent-setup windows`. Keep the defaults, type a name, read the plan,
+   type `yes`. `autounattend.xml` is on `PA-WINDOWS`; open it in a text editor and read it.
+2. Start the Windows installer (firmware boot menu, `PA-WINDOWS`, Secure Boot on).
+   Windows Setup asks for the language, key, edition and **disk** as always.
+3. After the restarts: no Microsoft account screen, no privacy page; the account from
+   step 1 signs in without a password.
+4. A PowerShell window "pocketagent: finishing this new Windows" opens on the desktop
+   (write down: in front or behind, and whether UAC asked). It shows the list with the
+   chosen items ticked. Untick one, type `go`, `yes`. A restore point comes first.
+5. It asks for a password; set one. Sign out and in: the password is needed.
+6. Start shows no recommendations, the removed apps are gone, the Store opens and installs
+   an app, `winget --version` works.
+7. Run `C:\Windows\Setup\Scripts\pocketagent\pocketagent-firstlogon.ps1` again: the
+   debloat says "Nothing to do" (or offers only the one you unticked), no password question.
+8. On a Dutch (or other non-English) Windows: the account is an administrator
+   (`net localgroup administrators`).
+9. `pocketagent-setup windows remove`: the file is gone; the installer is a plain one.
 
 ## Results
 

@@ -15,6 +15,10 @@ systemctl enable pocketagent-vault-save.path pocketagent-vault-shutdown.service
 chmod 0644 /etc/pocketagent/tmux.conf
 # The stick layout (decision 0003): the menu's pa-layout runs pocketagent-setup layout.
 chmod 0755 /usr/local/bin/pa-layout
+# The local model (decision 0008): pa-model starts pocketagent-llama.service, which is not
+# enabled at boot. Codex and opencode find it through their configs in /etc/skel.
+chmod 0755 /usr/local/bin/pa-model
+chmod 0644 /etc/systemd/system/pocketagent-llama.service /etc/modprobe.d/pocketagent-nouveau.conf
 # Installers on the stick (decision 0007): pa-installers runs pocketagent-setup installers.
 chmod 0755 /usr/local/bin/pa-installers
 

@@ -78,6 +78,39 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /usr/local/bin/pa-vault "vault menu (pa-vault)"
 	has /usr/local/bin/pocketagent-setup "vault tool (pocketagent-setup)"
 	has /usr/local/bin/pa-layout "stick layout (pa-layout)"
+	# The local model (decision 0008): llama.cpp with Vulkan, the drivers, no model, no CUDA.
+	has /usr/local/bin/pa-model "local model menu (pa-model)"
+	has /opt/llama.cpp/llama-server "llama-server (llama.cpp)"
+	has /opt/llama.cpp/libggml-vulkan.so "llama.cpp's Vulkan backend"
+	has /usr/local/bin/llama-server "llama-server on the PATH"
+	has /etc/systemd/system/pocketagent-llama.service "local model service"
+	has /etc/modprobe.d/pocketagent-nouveau.conf "nouveau with GSP firmware on Turing and Ampere"
+	has /usr/bin/vulkaninfo "vulkaninfo"
+	for icd in radeon intel nouveau; do
+		if grep -qE "^/usr/share/vulkan/icd.d/${icd}_icd\.(x86_64\.)?json$" "$tmp/files"; then
+			ok "Vulkan driver: $icd"
+		else
+			bad "Vulkan driver: $icd (no /usr/share/vulkan/icd.d/${icd}_icd.*.json)"
+		fi
+	done
+	if grep -qE '^(/usr)?/lib/firmware/nvidia/(tu1|ga1|ad1)[0-9a-z]*/gsp/' "$tmp/files"; then
+		ok "NVIDIA GSP firmware for nouveau (Turing, Ampere, Ada)"
+	else
+		bad "no NVIDIA GSP firmware under /usr/lib/firmware/nvidia/*/gsp/: NVIDIA cards would crawl"
+	fi
+	has /etc/skel/.codex/config.toml "Codex: the local model provider"
+	has /etc/skel/.codex/local.config.toml "Codex: profile local"
+	has /etc/skel/.config/opencode/opencode.json "opencode: the local model provider"
+	if grep -qiE '\.gguf$' "$tmp/files"; then
+		bad "a model file in the image: models belong on PA-DATA ($(grep -iE '\.gguf$' "$tmp/files" | head -n 3 | tr '\n' ' '))"
+	else
+		ok "no model files in the image"
+	fi
+	if grep -qiE '/(libcuda|libcudart|libcublas)[^/]*\.so|/nvidia(-drm|-modeset|-uvm|-peermem)?\.ko' "$tmp/files"; then
+		bad "CUDA or NVIDIA's own kernel module in the image (decision 0008: Vulkan only)"
+	else
+		ok "no CUDA and no NVIDIA kernel module"
+	fi
 	has /usr/local/bin/pa-installers "installers menu (pa-installers)"
 	has /usr/bin/wimlib-imagex "wimlib, to split install.wim for a slot (wimtools)"
 	has /etc/systemd/system/multi-user.target.wants/pocketagent-vault-save.path "reports and refreshed sign-ins saved to the vault as they change"

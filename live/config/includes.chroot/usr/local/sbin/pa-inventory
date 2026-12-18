@@ -843,6 +843,25 @@ section_gpu() {
 	else
 		md_table <"$tmp/gpu.tsv"
 	fi
+	gpu_memory
+}
+
+# Graphics memory as llama.cpp's Vulkan backend sees it: what the local model's advice is
+# based on (pa-model, decision 0008). Read-only: it lists the devices and loads nothing.
+gpu_memory() {
+	local model=/usr/local/bin/pa-model
+	[ -x "$model" ] || return 0
+	echo
+	echo "### Graphics memory for a local model"
+	echo
+	if ! run 60 "$tmp/vk" "$model" gpus || [ ! -s "$tmp/vk" ]; then
+		echo "No graphics card the local model can use (Vulkan): it would run on the CPU."
+		return 0
+	fi
+	{
+		printf 'Device\tMemory\tKind\n'
+		awk -F '\t' '{ printf "%s\t%.1f GB\t%s\n", $1, $2 / 1024, $3 }' "$tmp/vk"
+	} | md_table
 }
 
 header() {

@@ -1,0 +1,22 @@
+# The local models pocketagent offers (work package D, decision 0008). One per line:
+#
+#   id|file|sha256|bytes|Hugging Face repository|revision|license|runs|label
+#
+# runs: cpu   small enough to be useful on the CPU alone
+#       moe   mixture of experts: few weights active per token, usable partly on the CPU
+#       dense needs the graphics card to be quick
+#
+# Every file is pinned to a revision (a commit of the repository), so the download cannot
+# change under the checksum. Sizes and checksums are Hugging Face's own (the LFS object
+# id is the file's SHA-256); scripts/check-models.sh compares them with Hugging Face in CI.
+# To add or update a model: pick a GGUF from a repository you trust (ggml-org, the
+# llama.cpp project's own conversions, is the default), take the revision from
+# https://huggingface.co/api/models/REPO and size and sha256 from
+# https://huggingface.co/api/models/REPO/tree/REVISION, and keep the license open.
+#
+# Checked 2026-12-18.
+qwen3.5-4b|Qwen3.5-4B-Q4_K_M.gguf|217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14|3032091584|ggml-org/Qwen3.5-4B-GGUF|8d43d974efc48399cb58957ad49c8b26bf5a109c|apache-2.0|cpu|Qwen3.5 4B: small and quick, works without a graphics card
+gemma-4-12b|gemma-4-12B-it-Q4_0.gguf|3712b9bd32cae83a22f67ee7a4466d8d7a4f21646ac8a07d19bf9418e8767a70|7219673216|ggml-org/gemma-4-12B-it-GGUF|501d13dba70e3c02b1b12c78fd9e6b08ad413960|apache-2.0|dense|Gemma 4 12B (Google): for cards with 10 to 12 GB
+gpt-oss-20b|gpt-oss-20b-MXFP4.gguf|27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901|12109566624|ggml-org/gpt-oss-20b-GGUF|41e8a94d15d62070b36cf4553a0250717ecf46b8|apache-2.0|moe|gpt-oss 20B (OpenAI): good with tools, for cards with 16 GB
+qwen3.8-27b|Qwen3.8-27B-Q4_K_M.gguf|d15d4b6de55f662ac40e867702d31afe738d032fa06b829b2b1a21a49d4a48ee|19403684480|ggml-org/Qwen3.8-27B-GGUF|c1869413dece09109e55b7dcc2c77ef382b0d0bd|apache-2.0|dense|Qwen3.8 27B: the strongest here for code, for cards with 24 GB
+qwen3.6-35b-a3b|Qwen3.6-35B-A3B-Q4_K_M.gguf|f4ffe03c9139e6a905a5d346f77d9fabdd179367c3280dfd005d1e75ca5ed8c8|20542732576|ggml-org/Qwen3.6-35B-A3B-GGUF|52f9f9b8052fb9c8b69bba4a95eda0f319ac3d2a|apache-2.0|moe|Qwen3.6 35B-A3B: quick for its size, for 24 GB, or partly on the CPU

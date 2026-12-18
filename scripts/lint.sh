@@ -17,6 +17,7 @@ files=(
 	"$inc/usr/local/bin/pa-vault"
 	"$inc/usr/local/bin/pa-vpn"
 	"$inc/usr/local/bin/pa-layout"
+	"$inc/usr/local/bin/pa-model"
 	"$inc/usr/local/bin/pa-installers"
 	"$inc/etc/profile.d/pocketagent.sh"
 	# The hardware workshop (pa-workshop); its Python part is tested below.
@@ -56,13 +57,15 @@ if command -v pwsh >/dev/null; then
 			foreach ($e in $errors) { "syntax error: {0}:{1}: {2}" -f $f, $e.Extent.StartLineNumber, $e.Message; $failed = 1 }
 		}
 		exit $failed
-	}' scripts/*.ps1 debloat/*.ps1 debloat/tests/*.ps1 || failed=1
+	}' scripts/*.ps1 debloat/*.ps1 debloat/tests/*.ps1 setup/unattend/*.ps1 setup/unattend/tests/*.ps1 || failed=1
 else
 	echo "lint.sh: pwsh not installed; PowerShell scripts were not checked"
 fi
 
 # The link search of the QR sign-in key, with mawk as on the stick when it is here.
 bash scripts/test-pa-qr.sh || failed=1
+# How pa-model reads the graphics cards, from recorded output.
+bash scripts/test-pa-model.sh || failed=1
 
 # The hardware workshop's verdicts and spec comparison, against fake /sys and command output.
 python3 -I scripts/test-workshop.py || failed=1

@@ -20,15 +20,20 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up, save
     usr/local/bin/pa-layout        prepare the stick's free space (decision 0003)
     usr/local/bin/pa-installers    start or download an installer in the stick's slots (decision 0007)
+    usr/local/bin/pa-model         the local model: pick, load, stop (decision 0008)
+    etc/systemd/system/pocketagent-llama.service   llama-server for the local model
+    etc/skel/.codex, .config/opencode              the agents' local-model provider
     etc/systemd/system/pocketagent-vault-*   save reports and sign-ins to the vault
 setup/                      pocketagent-setup (Go): the vault, sign-in files, reports, the stick layout,
-                            installers in the slots (setup/keys: the projects' public signing keys)
+                            installers in the slots (setup/keys: the projects' public signing keys),
+                            local models (models.list is the catalog)
 stick/                      files for the POCKETAGENT partition: POCKETAGENT.txt, the setup skill
 debloat/                    the Windows debloat script, also on the POCKETAGENT partition
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
                             install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh),
                             test-layout.sh (the stick layout on a loop device, as root),
-                            test-installers.sh (installers in the slots, same)
+                            test-installers.sh (installers in the slots, same),
+                            test-pa-model.sh (run by lint.sh), check-models.sh (the catalog, in CI)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -450,6 +455,33 @@ PSScriptAnalyzer in the CI job `debloat`; the CI job `debloat-windows` runs the 
 Windows runner in Windows PowerShell 5.1: `-List`, then registry items twice, and the second
 run must find nothing to do.
 
+## A fresh Windows from the stick
+
+Design and reasons: [decision 0009](decisions/0009-fresh-windows-answer-file.md).
+`pocketagent-setup windows` (at home) shows five choices, all on by default: remove
+preinstalled apps, no ads, minimal diagnostic data, a local account, and ask at the first
+sign-in. The Microsoft Store always stays. It writes `autounattend.xml` to the root of
+`PA-WINDOWS`; `windows plan` prints it, `windows remove` deletes it.
+
+| Part | Where | What |
+| --- | --- | --- |
+| `setup/unattend.go` | Go, pure, tested | the choices, the plain-words summary, the answer file |
+| `setup/unattend_cmd.go` | Go | the list, finding `PA-WINDOWS` by label (or `--to`), writing |
+| `setup/unattend/pocketagent-firstlogon.ps1` | embedded in the binary, carried in the answer file | the first sign-in window: debloat with `-Only` the default items of the chosen groups, then a password |
+| `debloat/pocketagent-debloat.ps1` | read from the `POCKETAGENT` drive, carried in the answer file | the debloat script of 0004, unchanged |
+
+The answer file has no `windowsPE` settings (Windows Setup asks for the disk), a
+`specialize` command that writes the scripts from its `<Extensions>` to
+`C:\Windows\Setup\Scripts\pocketagent`, and in `oobeSystem` the local account (empty
+password), the hidden online-account screens, `ProtectYourPC` 3 and the first sign-in
+command.
+
+Tests: `setup/unattend_test.go` (every choice, valid XML, never a disk, key or password,
+the scripts come out as they went in), Pester in `setup/unattend/tests` (the item ids come
+from the real debloat list and never touch a protected package), and the CI job
+`unattend-windows`: on a Windows runner, the extract script writes the files and the first
+sign-in script dry-runs in Windows PowerShell 5.1.
+
 ## The stick
 
 Design and reasons: [decision 0003](decisions/0003-stick-layout.md). Written from the image,
@@ -485,8 +517,8 @@ vault in memory, and afterwards checks that slots 1 to 3 and the vault are uncha
 partitions at 8 GiB are untouched. `pocketagent-setup layout` finds them and puts slot 4
 back without formatting anything.
 
-Not built yet: `models/` (local models, work package D); persistence for `~/work` (roadmap M2), later a file on `PA-DATA`
-or a slot of its own.
+Not built yet: persistence for `~/work` (roadmap M2), later a file on `PA-DATA` or a slot
+of its own. `models/` is filled by the local model (below).
 
 ## Installers
 
@@ -509,3 +541,44 @@ menu lists every filled slot as "Install: ..." and chainloads its own boot loade
 the firmware checks; "Start an installer" in the running menu restarts into one through a
 one-time choice on the `POCKETAGENT` partition. Nothing on the machine changes until you
 tell the installer to install.
+
+## The local model
+
+Design and reasons: [decision 0008](decisions/0008-local-model.md). An agent can work on a
+model that runs on the machine's own graphics card, without a network.
+
+**What is in the image.** llama.cpp's `llama-server` with the Vulkan backend (its official
+release, pinned with its checksum in `5050-pocketagent-llama.hook.chroot`, in
+`/opt/llama.cpp`), and Mesa's Vulkan drivers: AMD (RADV), Intel (ANV) and NVIDIA (NVK, on
+nouveau with NVIDIA's GSP firmware). Nothing outside Debian's signed kernel: no CUDA, so
+Secure Boot stays on. No model: those are 3 to 20 GB and live on `PA-DATA`.
+
+**The catalog** is `setup/models.list`: each model with its file, size, SHA-256, license
+and the Hugging Face commit it is pinned to. `pocketagent-setup models` lists it, downloads
+a model to `PA-DATA/models/` (resuming, kept only when the SHA-256 matches) and checks
+models already there. At home: `pocketagent-setup models get gpt-oss-20b`.
+
+**"Local model" in the menu** (`pa-model`):
+
+1. mounts `PA-DATA` from the boot disk at `/run/pocketagent/data`;
+2. reads the graphics card from `llama-server --list-devices` (and its kind from
+   `vulkaninfo`) and the RAM, and shows each model with advice: fits, tight (a shorter
+   context), partly (part on the CPU), too big; without a card the small model says
+   "CPU ok";
+3. downloads the model when it is missing and the machine is online, and checks it when it
+   was not checked since it was written (`FILE.verified` records a check);
+4. starts `pocketagent-llama.service`: `llama-server` as the user `agent`, on
+   **127.0.0.1:8080 only**, with `--offline`, serving the model as `local`. It waits until
+   the model answers and shows where its layers went.
+
+While a model runs, the menu's status says so and the menu has "opencode, with the local
+model" and "Codex CLI, with the local model". They start the agent through `pa-model
+exec-agent`, with the provider from their config in `/etc/skel`:
+
+| Agent | Config | Started as |
+| --- | --- | --- |
+| Codex CLI | `~/.codex/config.toml` (provider), `~/.codex/local.config.toml` (profile) | `codex --profile local` |
+| opencode | `~/.config/opencode/opencode.json` | `opencode --model pocketagent-local/local` |
+
+Their default stays the online provider. `pa-inventory` adds the graphics memory to its
+GPU section.

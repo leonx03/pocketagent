@@ -1,0 +1,22 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "pocketagent-local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local model on this machine (llama.cpp)",
+      "options": {
+        "baseURL": "http://127.0.0.1:8080/v1"
+      },
+      "models": {
+        "local": {
+          "name": "The model loaded from the pocketagent menu",
+          "tool_call": true,
+          "limit": {
+            "context": 16384,
+            "output": 4096
+          }
+        }
+      }
+    }
+  }
+}
