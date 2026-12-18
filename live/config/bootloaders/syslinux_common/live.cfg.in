@@ -13,6 +13,12 @@ label live-@FLAVOUR@-verbose
 	initrd @INITRD@
 	append @APPEND_LIVE@ loglevel=6 systemd.show_status=1
 
+label live-@FLAVOUR@-bootlog
+	menu label pocketagent (^save boot messages to the stick)
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE@ pocketagent.bootlog
+
 label live-@FLAVOUR@-nomodeset
 	menu label pocketagent (^basic graphics)
 	linux @LINUX@

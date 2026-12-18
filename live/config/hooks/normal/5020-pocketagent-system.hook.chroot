@@ -24,6 +24,11 @@ chmod 0644 /etc/systemd/system/pocketagent-llama.service /etc/modprobe.d/pocketa
 # Installers on the stick (decision 0007): pa-installers runs pocketagent-setup installers.
 chmod 0755 /usr/local/bin/pa-installers
 
+# Boot log to the stick, only with the boot entry "save boot messages to the stick".
+chmod 0755 /usr/local/sbin/pa-bootlog
+chmod 0644 /etc/systemd/system/pocketagent-bootlog.service
+systemctl enable pocketagent-bootlog.service
+
 # Disk guard: every disk of the machine starts read-only (docs/architecture.md, "Safety").
 systemctl enable pocketagent-diskguard.service
 

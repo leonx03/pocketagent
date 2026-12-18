@@ -46,7 +46,9 @@ docs/                       research, decisions, this file, the roadmap
    templates in `live/config/bootloaders/` replace live-build's; the fail-safe entry stays.
    For a machine that does not reach the menu there are two more entries: "show boot
    messages" (the kernel's and systemd's messages on screen, for a photo of where it stops)
-   and "basic graphics" (`nomodeset`: no graphics driver, so no local model).
+   , "save boot messages to the stick" (`pa-bootlog` writes them to `logs/` on the
+   `POCKETAGENT` drive a minute after boot, for a screen that stays black) and "basic
+   graphics" (`nomodeset`: no graphics driver, so no local model).
 2. live-boot mounts the squashfs from the stick and runs the system from RAM.
 3. udev and `pocketagent-diskguard.service` set every disk except the stick read-only.
 4. live-config creates the user `agent` (sudo, no password) and logs it in on every console.

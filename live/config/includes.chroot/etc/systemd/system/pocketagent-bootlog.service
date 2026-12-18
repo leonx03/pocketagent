@@ -1,0 +1,13 @@
+# Save this boot's messages to the stick (pa-bootlog), only with the boot entry "save boot
+# messages to the stick". For a machine whose screen stays black, so nobody can read them.
+[Unit]
+Description=pocketagent: save boot messages to the stick
+ConditionKernelCommandLine=pocketagent.bootlog
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pa-bootlog 60
+
+[Install]
+WantedBy=multi-user.target
