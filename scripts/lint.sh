@@ -15,6 +15,8 @@ files=(
 	"$inc/usr/local/sbin/pa-inventory"
 	"$inc/usr/local/bin/pa-qr"
 	"$inc/etc/profile.d/pocketagent.sh"
+	# The hardware workshop (pa-workshop); its Python part is tested below.
+	"$inc/usr/local/sbin/pa-workshop"
 )
 
 failed=0
@@ -57,6 +59,9 @@ fi
 
 # The link search of the QR sign-in key, with mawk as on the stick when it is here.
 bash scripts/test-pa-qr.sh || failed=1
+
+# The hardware workshop's verdicts and spec comparison, against fake /sys and command output.
+python3 -I scripts/test-workshop.py || failed=1
 
 [ "$failed" -eq 0 ] && echo "lint.sh: ok"
 exit "$failed"
