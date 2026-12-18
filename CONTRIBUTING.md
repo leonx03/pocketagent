@@ -7,6 +7,8 @@ X with Secure Boot on: yes/no") and pull requests are all welcome.
 
 ```sh
 scripts/lint.sh                                   # syntax and shellcheck for every script
+(cd setup && go vet ./... && go test ./...)       # pocketagent-setup, the vault tool
+scripts/build-setup.sh                            # its binaries, needed by the ISO build
 scripts/build.sh --container                      # build the ISO (Docker or Podman)
 scripts/check-iso.sh out/pocketagent-*-amd64.iso  # Secure Boot chain and contents
 scripts/test-vm.sh out/pocketagent-*-amd64.iso --disk
