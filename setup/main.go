@@ -340,11 +340,12 @@ func cmdAdd(v Vault, name string) error {
 			if yes("Claude Code is installed here. Run `claude setup-token` now, to sign in with your browser?") {
 				c := exec.Command(path, "setup-token")
 				c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-				if err := c.Run(); err != nil {
+				if err := runInteractive(c); err != nil {
 					fmt.Println("claude setup-token ended with:", err)
 				}
 				fmt.Println()
 				fmt.Println("Copy the token it printed (sk-ant-oat01-...) and paste it below.")
+				fmt.Println("Stopped it, or signed in with the wrong account? Press Enter to skip.")
 			}
 		} else {
 			fmt.Println("On a computer with Claude Code, run `claude setup-token`, sign in in the browser")
@@ -356,6 +357,10 @@ func cmdAdd(v Vault, name string) error {
 		return err
 	}
 	value = strings.TrimSpace(value)
+	if value == "" {
+		fmt.Printf("Nothing pasted; %s was not stored. Add it later with: pocketagent-setup add %s\n", name, name)
+		return nil
+	}
 	if err := v.Put(name, value); err != nil {
 		return err
 	}
