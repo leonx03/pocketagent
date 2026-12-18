@@ -26,7 +26,8 @@ jobs:
         run: bash scripts/lint.sh
 
   debloat:
-    # debloat/pocketagent-debloat.ps1, the Windows debloat script: static analysis and the
+    # debloat/pocketagent-debloat.ps1, the Windows debloat script, and setup/unattend/, the
+    # first sign-in script of a fresh Windows (decision 0009): static analysis and the
     # Pester tests (fakes for everything Windows, so they run here).
     runs-on: ubuntu-latest
     steps:
@@ -39,12 +40,13 @@ jobs:
               Install-Module $m -Force -Scope CurrentUser -MinimumVersion ($(if ($m -eq 'Pester') { '5.0.0' } else { '1.0.0' }))
             }
           }
-          $issues = Invoke-ScriptAnalyzer -Path debloat -Recurse -Settings debloat/PSScriptAnalyzerSettings.psd1
+          $issues = @(Invoke-ScriptAnalyzer -Path debloat -Recurse -Settings debloat/PSScriptAnalyzerSettings.psd1)
+          $issues += @(Invoke-ScriptAnalyzer -Path setup/unattend -Recurse -Settings debloat/PSScriptAnalyzerSettings.psd1)
           $issues | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
           if ($issues) { throw "PSScriptAnalyzer: $(@($issues).Count) findings" }
           Import-Module Pester -MinimumVersion 5.0.0
           $cfg = New-PesterConfiguration
-          $cfg.Run.Path = 'debloat/tests'
+          $cfg.Run.Path = @('debloat/tests', 'setup/unattend/tests')
           $cfg.Run.Exit = $true
           $cfg.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $cfg
@@ -77,6 +79,45 @@ jobs:
           $json = Get-ChildItem $log -Filter *.json | Select-Object -First 1
           if (-not $json) { throw 'no JSON log was written' }
           Get-Content $json.FullName | Write-Host
+
+  unattend-windows:
+    # The answer file for a fresh Windows (pocketagent-setup windows, decision 0009), tried
+    # on a real Windows: it parses, its extract script writes the first sign-in scripts as
+    # Windows Setup would (into a temporary folder here), and the first sign-in script
+    # finds its items in the debloat list, in Windows PowerShell 5.1. Installing Windows
+    # itself is for a VM: docs/hardware.md.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: setup/go.mod
+          cache-dependency-path: setup/go.sum
+      - name: Write the answer file with the advised choices
+        working-directory: setup
+        shell: pwsh
+        run: |
+          $env:POCKETAGENT_UNATTEND_OUT = Join-Path $env:RUNNER_TEMP 'autounattend.xml'
+          go test -count=1 -run TestDumpAnswerFile ./...
+          if ($LASTEXITCODE -ne 0) { throw 'go test failed' }
+      - name: Extract and dry-run the first sign-in script
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'pocketagent'
+          $x = [xml]::new(); $x.Load((Join-Path $env:RUNNER_TEMP 'autounattend.xml'))
+          $path = $x.unattend.settings | ForEach-Object { $_.component } | ForEach-Object { $_.RunSynchronous } |
+            Where-Object { $_ } | ForEach-Object { $_.RunSynchronousCommand.Path }
+          if ($path.Length -ge 260) { throw "the specialize command is $($path.Length) characters" }
+          foreach ($f in $x.unattend.Extensions.File) {
+            if ($f.path -notlike 'C:\Windows\Setup\Scripts\pocketagent\*') { throw "unexpected path $($f.path)" }
+            $f.SetAttribute('path', (Join-Path $out (Split-Path $f.path -Leaf)))
+          }
+          & ([scriptblock]::Create($x.unattend.Extensions.ExtractScript)) $x
+          Get-ChildItem $out | Format-Table Name, Length | Out-String | Write-Host
+          $r = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $out 'pocketagent-firstlogon.ps1') -ScriptDir $out -LogDir (Join-Path $out 'log\firstlogon') -DryRun 2>&1 | Out-String
+          Write-Host $r
+          if ($LASTEXITCODE -ne 0 -or $r -notmatch 'would run: .*-Only .*apps\.clipchamp') { throw 'the first sign-in script did not find its items' }
 
   setup:
     # pocketagent-setup (setup/, Go): tests, then the binaries the ISO and its
