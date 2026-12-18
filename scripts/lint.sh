@@ -51,7 +51,7 @@ if command -v pwsh >/dev/null; then
 			foreach ($e in $errors) { "syntax error: {0}:{1}: {2}" -f $f, $e.Extent.StartLineNumber, $e.Message; $failed = 1 }
 		}
 		exit $failed
-	}' scripts/*.ps1 || failed=1
+	}' scripts/*.ps1 debloat/*.ps1 debloat/tests/*.ps1 || failed=1
 else
 	echo "lint.sh: pwsh not installed; PowerShell scripts were not checked"
 fi
