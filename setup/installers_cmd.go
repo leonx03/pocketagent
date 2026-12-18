@@ -694,13 +694,16 @@ func findFold(dir string, parts ...string) (string, bool) {
 }
 
 // clearDir empties a slot, leaving what the file system keeps at its root.
+// clearDir empties a slot for a new installer. It keeps the file system's own folders, and
+// an autounattend.xml that pocketagent-setup windows wrote (decision 0009): the person's
+// choices for a fresh Windows outlive a newer Windows in the slot.
 func clearDir(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
-		if fsOwn(e.Name()) {
+		if fsOwn(e.Name()) || keepAnswerFile(dir, e) {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
@@ -708,6 +711,16 @@ func clearDir(dir string) error {
 		}
 	}
 	return nil
+}
+
+// keepAnswerFile reports whether e is an answer file of ours: a regular file named
+// autounattend.xml (in any case) that carries the marker of pocketagent-setup windows.
+func keepAnswerFile(dir string, e os.DirEntry) bool {
+	if !strings.EqualFold(e.Name(), AnswerFileName) || !e.Type().IsRegular() {
+		return false
+	}
+	content, err := os.ReadFile(filepath.Join(dir, e.Name()))
+	return err == nil && IsOurAnswerFile(content)
 }
 
 func copyFile(src, dst string) error {
