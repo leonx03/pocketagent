@@ -18,7 +18,7 @@ loop=
 nodes=
 cleanup() {
 	[ -n "$nodes" ] && kill "$nodes" 2>/dev/null
-	for m in "$tmp"/mnt/* /run/pocketagent/volumes/*; do
+	for m in "$tmp"/mnt/* /run/pocketagent/volumes/* /run/pocketagent/data; do
 		mountpoint -q "$m" 2>/dev/null && umount "$m"
 	done
 	mountpoint -q "$tmp/stick" && umount "$tmp/stick"
@@ -122,7 +122,7 @@ look() {
 	mountpoint -q "$dir" || mount -o ro "${loop}p$n" "$dir"
 	echo "$dir"
 }
-umount /run/pocketagent/volumes/* 2>/dev/null || true
+umount /run/pocketagent/volumes/* /run/pocketagent/data 2>/dev/null || true
 l1=$(look 6)
 grep -qx "name=fakelinux" "$l1/PA-INSTALLER.txt" || fail "PA-LINUX1 has no manifest for fakelinux"
 grep -qx "secure_boot=yes" "$l1/PA-INSTALLER.txt" || fail "the shim stand-in was not recognised as signed"
@@ -145,7 +145,7 @@ echo "setup" >"$tmp/win/setup.exe"
 xorriso -as mkisofs -quiet -R -J -V FAKEWIN -o "$tmp/fake-win.iso" "$tmp/win"
 wsum=$(sha256sum "$tmp/fake-win.iso" | cut -d' ' -f1)
 POCKETAGENT_TEST_SPLIT=1 "$setup" installers add windows "$tmp/fake-win.iso" --sha256 "$wsum" --stick "$tmp/stick" </dev/null
-umount /run/pocketagent/volumes/* 2>/dev/null || true
+umount /run/pocketagent/volumes/* /run/pocketagent/data 2>/dev/null || true
 w=$(look 5)
 [ -f "$w/sources/install.swm" ] || fail "install.wim was not split into install.swm"
 [ ! -e "$w/sources/install.wim" ] || fail "install.wim was copied as well as split"
@@ -160,7 +160,7 @@ if "$setup" installers add fakelinux "$tmp/fake-linux.iso" --sha256 "$sum" --sti
 	fail "a filled slot was replaced without a yes"
 fi
 grep -q "not changed" "$tmp/out" || fail "unexpected answer on a second run: $(cat "$tmp/out")"
-umount /run/pocketagent/volumes/* 2>/dev/null || true
+umount /run/pocketagent/volumes/* /run/pocketagent/data 2>/dev/null || true
 l2=$(look 7)
 [ ! -e "$l2/PA-INSTALLER.txt" ] || fail "a second copy went to PA-LINUX2"
 ok "a second run does not take another slot"

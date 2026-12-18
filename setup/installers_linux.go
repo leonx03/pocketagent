@@ -73,6 +73,9 @@ func (v *linuxVolumes) mount(dev, label, fstype string) (string, error) {
 		return m[1], nil
 	}
 	dir := filepath.Join("/run/pocketagent/volumes", label)
+	if label == "PA-DATA" {
+		dir = "/run/pocketagent/data" // where the local models (work package D) mount it too
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
