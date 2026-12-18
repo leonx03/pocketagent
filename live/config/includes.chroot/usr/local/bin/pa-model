@@ -112,7 +112,7 @@ status_short() {
 
 # Where the layers went, from llama-server's own log.
 placement() {
-	journalctl -u "$UNIT" -b --no-pager -o cat 2>/dev/null |
+	sudo journalctl -u "$UNIT" -b --no-pager -o cat 2>/dev/null |
 		grep -E 'offloaded [0-9]+/[0-9]+ layers to GPU|using device Vulkan|Vulkan[0-9]+ model buffer size' | tail -n 3 || true
 }
 
@@ -139,12 +139,12 @@ load() {
 		if ! systemctl is-active --quiet "$UNIT"; then
 			echo
 			echo "llama-server stopped. Its last words:"
-			journalctl -u "$UNIT" -b --no-pager -o cat -n 15 2>/dev/null | sed 's/^/  /'
+			sudo journalctl -u "$UNIT" -b --no-pager -o cat -n 15 2>/dev/null | sed 's/^/  /'
 			return 1
 		fi
 		if [ "$waited" -ge 1800 ]; then
 			echo
-			echo "Not ready after 30 minutes; giving up. See: journalctl -u $UNIT"
+			echo "Not ready after 30 minutes; giving up. See: sudo journalctl -u $UNIT"
 			sudo systemctl stop "$UNIT"
 			return 1
 		fi
