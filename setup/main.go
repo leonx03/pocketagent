@@ -28,10 +28,20 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup remove NAME     delete one
   pocketagent-setup status          is there a vault, and which secrets are in it
   pocketagent-setup passwd          change the passphrase
-  pocketagent-setup unlock --to DIR decrypt every secret into DIR (on the stick: RAM)
   pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
   pocketagent-setup layout plan     show that layout without changing anything
+  pocketagent-setup reports         read the reports from the target machines: decrypts them
+                                    into a new folder (or --to DIR) and shows where
+  pocketagent-setup reports list    which reports are on the stick; no passphrase needed
   pocketagent-setup version
+
+On the stick itself (pa-vault runs these):
+  unlock --to DIR [--home HOME]     decrypt every secret into DIR (RAM), and the agents'
+                                    sign-in files into HOME
+  sync --to DIR --home HOME         write refreshed sign-in files back to the vault
+  lock --to DIR --home HOME         sync, then delete the decrypted secrets and sign-in files
+  reports seal --from DIR --state FILE
+                                    encrypt new and changed reports in DIR to the stick
 
 NAME is one of: claude, anthropic, openai, gemini.
 Options: --stick DIR   the stick's POCKETAGENT drive (default: found from where this program is)
@@ -46,6 +56,9 @@ var (
 	stdinFlag = flag.Bool("stdin", false, "")
 	ownFlag   = flag.Bool("own", false, "")
 	toFlag    = flag.String("to", "", "")
+	homeFlag  = flag.String("home", "", "")
+	fromFlag  = flag.String("from", "", "")
+	stateFlag = flag.String("state", "", "")
 	stdin     = bufio.NewReader(os.Stdin)
 )
 
@@ -71,7 +84,7 @@ func parseArgs(in []string) []string {
 	for i := 0; i < len(in); i++ {
 		a := in[i]
 		switch {
-		case a == "--stick" || a == "-stick" || a == "--to" || a == "-to":
+		case valueFlag(a):
 			flags = append(flags, a)
 			if i+1 < len(in) {
 				i++
@@ -89,6 +102,14 @@ func parseArgs(in []string) []string {
 	return rest
 }
 
+func valueFlag(a string) bool {
+	switch strings.TrimLeft(a, "-") {
+	case "stick", "to", "home", "from", "state":
+		return strings.HasPrefix(a, "-")
+	}
+	return false
+}
+
 func run(args []string) error {
 	cmd := ""
 	if len(args) > 0 {
@@ -103,6 +124,10 @@ func run(args []string) error {
 		return nil
 	}
 	stick, err := findStick()
+	if cmd == "lock" {
+		// Lock wipes RAM even when the stick is gone; it just cannot save anything then.
+		return cmdLock(stick, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -135,6 +160,23 @@ func run(args []string) error {
 		return cmdUnlock(v)
 	case "layout":
 		return cmdLayout(stick, args[1:])
+	case "sync":
+		return cmdSync(v)
+	case "reports":
+		sub := ""
+		if len(args) > 1 {
+			sub = args[1]
+		}
+		switch sub {
+		case "", "open":
+			return cmdReports(v)
+		case "list":
+			return cmdReportsList(v)
+		case "seal":
+			return cmdReportsSeal(v)
+		default:
+			return fmt.Errorf("unknown command reports %q; see pocketagent-setup help", sub)
+		}
 	default:
 		return fmt.Errorf("unknown command %q; see pocketagent-setup help", cmd)
 	}
@@ -187,12 +229,24 @@ func guided(v Vault) error {
 		}
 		fmt.Println()
 	}
-	return cmdStatus(v)
+	if err := cmdStatus(v); err != nil {
+		return err
+	}
+	if reports, _ := v.Reports(); len(reports) > 0 {
+		fmt.Println()
+		if yes(fmt.Sprintf("There are %d reports from target machines on the stick. Read them now?", len(reports))) {
+			return cmdReports(v)
+		}
+	}
+	return nil
 }
 
 func cmdInit(v Vault) error {
 	if v.Exists() {
 		return ErrVaultExists
+	}
+	if err := needPerson("creating the vault"); err != nil {
+		return err
 	}
 	var pass string
 	if *ownFlag {
@@ -300,12 +354,21 @@ func cmdStatus(v Vault) error {
 	} else {
 		fmt.Printf("Secrets: %s\n", strings.Join(names, ", "))
 	}
+	if files := v.FileNames(); len(files) > 0 {
+		fmt.Printf("Sign-ins: %s\n", credAgents(files))
+	}
+	if reports, err := v.Reports(); err == nil && len(reports) > 0 {
+		fmt.Printf("Reports: %d (read them with: pocketagent-setup reports)\n", len(reports))
+	}
 	return nil
 }
 
 func cmdPasswd(v Vault) error {
 	if !v.Exists() {
 		return ErrNoVault
+	}
+	if err := needPerson("changing the passphrase"); err != nil {
+		return err
 	}
 	old, err := readSecret("Current passphrase: ")
 	if err != nil {
@@ -362,7 +425,7 @@ func cmdUnlock(v Vault) error {
 		if err != nil {
 			return err
 		}
-		names, err := v.Unlock(normalizePassphrase(pass), *toFlag)
+		names, err := v.Unlock(normalizePassphrase(pass), *toFlag, *homeFlag)
 		if errors.Is(err, ErrBadPassphrase) && tries < 2 && !*stdinFlag {
 			fmt.Println("Wrong passphrase. Try again.")
 			continue
@@ -377,6 +440,149 @@ func cmdUnlock(v Vault) error {
 		}
 		return nil
 	}
+}
+
+func cmdSync(v Vault) error {
+	if *toFlag == "" || *homeFlag == "" {
+		return errors.New("usage: pocketagent-setup sync --to DIR --home HOME")
+	}
+	saved, removed, err := v.SyncFiles(*toFlag, *homeFlag)
+	if errors.Is(err, ErrNotUnlocked) {
+		fmt.Println("The vault is locked in this session, so no sign-ins are written back.")
+		return nil
+	}
+	reportSync(saved, removed)
+	return err
+}
+
+func reportSync(saved, removed []string) {
+	if len(saved) > 0 {
+		fmt.Printf("Saved to the vault: the sign-in of %s.\n", credAgents(saved))
+	}
+	if len(removed) > 0 {
+		fmt.Printf("Signed out, so removed from the vault: %s.\n", credAgents(removed))
+	}
+}
+
+// cmdLock writes refreshed sign-ins back if it can, then wipes the decrypted copies. A
+// failed save does not stop the wipe: locking is about the machine in front of you.
+func cmdLock(stick string, stickErr error) error {
+	if *toFlag == "" {
+		return errors.New("usage: pocketagent-setup lock --to DIR --home HOME")
+	}
+	var saveErr error
+	v := Vault{Dir: filepath.Join(stick, "vault")}
+	_, sessErr := readSession(*toFlag)
+	switch {
+	case sessErr != nil || *homeFlag == "":
+		// Not unlocked in this session: nothing of the vault's to save.
+	case stickErr != nil || !v.Exists():
+		saveErr = errors.New("the stick's vault is not reachable")
+	default:
+		saved, removed, err := v.SyncFiles(*toFlag, *homeFlag)
+		reportSync(saved, removed)
+		saveErr = err
+	}
+	if saveErr != nil {
+		fmt.Println("Could not save every refreshed sign-in to the vault:", saveErr)
+		fmt.Println("If an agent refreshed its sign-in, it may ask you to sign in again next time.")
+	}
+	gone, err := Wipe(*toFlag, *homeFlag)
+	if err != nil {
+		return fmt.Errorf("could not wipe everything: %w", err)
+	}
+	if len(gone) > 0 {
+		fmt.Printf("Removed from this machine: the sign-in of %s.\n", credAgents(gone))
+	}
+	return saveErr
+}
+
+func cmdReportsSeal(v Vault) error {
+	if *fromFlag == "" || *stateFlag == "" {
+		return errors.New("usage: pocketagent-setup reports seal --from DIR --state FILE")
+	}
+	sealed, err := v.SealReports(*fromFlag, *stateFlag)
+	if len(sealed) > 0 {
+		fmt.Printf("Encrypted to the stick: %s\n", strings.Join(sealed, ", "))
+	}
+	return err
+}
+
+func cmdReportsList(v Vault) error {
+	list, err := v.Reports()
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		fmt.Println("No reports on this stick yet.")
+		return nil
+	}
+	for _, r := range list {
+		fmt.Printf("%s  %7d bytes  %s\n", r.Modified.Local().Format("2006-01-02 15:04"), r.Size, r.Name)
+	}
+	return nil
+}
+
+// cmdReports decrypts every report into a new private folder (or --to) and opens it.
+func cmdReports(v Vault) error {
+	if !v.Exists() {
+		return ErrNoVault
+	}
+	list, err := v.Reports()
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		fmt.Println("No reports on this stick yet.")
+		return nil
+	}
+	dir := *toFlag
+	pass, err := readSecret("Passphrase of the vault: ")
+	if err != nil {
+		return err
+	}
+	id, err := v.Open(normalizePassphrase(pass))
+	if err != nil {
+		return err
+	}
+	if dir == "" {
+		if dir, err = os.MkdirTemp("", "pocketagent-reports-"); err != nil {
+			return err
+		}
+	}
+	done, err := v.openReports(id, dir)
+	fmt.Printf("Decrypted %d of %d reports into:\n\n    %s\n\n", len(done), len(list), dir)
+	fmt.Println("They are plain text there, on this computer. Delete the folder when you are done.")
+	if len(done) > 0 && !*stdinFlag {
+		openFolder(dir)
+	}
+	return err
+}
+
+// openFolder shows the folder in Explorer or Finder; elsewhere the printed path does.
+func openFolder(dir string) {
+	var c *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		c = exec.Command("explorer", dir)
+	case "darwin":
+		c = exec.Command("open", dir)
+	default:
+		return
+	}
+	_ = c.Start()
+}
+
+// needPerson refuses to show or set a passphrase unless a person is at a terminal. An
+// agent's tool calls have none, so the passphrase never passes through an agent.
+func needPerson(what string) error {
+	if *stdinFlag {
+		return nil
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+		return fmt.Errorf("%s needs a person at a terminal: run this in a terminal window of your own, not through an agent", what)
+	}
+	return nil
 }
 
 // readSecret reads a line without echo from the terminal, or a plain line with --stdin.

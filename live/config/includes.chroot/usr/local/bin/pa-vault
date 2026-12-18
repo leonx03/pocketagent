@@ -2,25 +2,30 @@
 # pa-vault: the encrypted vault on the stick's POCKETAGENT partition (decision 0002).
 #
 #   pa-vault                   unlock, lock or set up the vault, from a small menu
-#   pa-vault unlock            ask the passphrase and decrypt the secrets into RAM
-#   pa-vault lock              wipe the decrypted secrets from RAM
-#   pa-vault setup             create a vault on this stick, then add the Claude Code token
+#   pa-vault unlock            ask the passphrase; decrypt the secrets and sign-in files into RAM
+#   pa-vault lock              save refreshed sign-ins and reports, then wipe the decrypted copies
+#   pa-vault sync              save refreshed sign-ins and new reports to the stick, encrypted
+#   pa-vault setup             create a vault on this stick, add the Claude Code token, unlock
 #   pa-vault add NAME          store a token or key (claude, anthropic, openai, gemini)
 #   pa-vault status [--short]  no vault, locked or unlocked, and which secrets
 #   pa-vault env AGENT         shell lines that export AGENT's secrets (for the menu)
 #
 # The passphrase and tokens are typed into pocketagent-setup's own prompt; an agent's tool
-# calls have no terminal and cannot unlock or set up the vault.
+# calls have no terminal and cannot unlock or set up the vault. Saving needs no passphrase:
+# it encrypts to the vault's public key. pocketagent-vault-save.path runs sync when a report
+# or a sign-in file changes, and pocketagent-vault-shutdown.service runs lock at shutdown.
 set -euo pipefail
 
 SETUP=/usr/local/bin/pocketagent-setup
 MNT=/run/pocketagent/stick
 SECRETS=/run/pocketagent/secrets
+STATE=/run/pocketagent/state
+REPORTS=$HOME/work/reports
 LABEL=POCKETAGENT
 TITLE="Vault"
 
 die() { echo "pa-vault: $*" >&2; exit 1; }
-usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,17s/^# \{0,1\}//p' "$0"; }
 pause() { read -r -p "Press Enter to continue. " _; }
 
 need_terminal() {
@@ -51,6 +56,18 @@ mount_stick() {
 has_vault() { [ -f "$MNT/vault/identity.age" ]; }
 is_unlocked() { [ -d "$SECRETS" ] && [ -n "$(ls -A "$SECRETS" 2>/dev/null)" ]; }
 
+# One writer at a time: the path unit, the menu and shutdown can all save at once.
+take_lock() {
+	sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 "$STATE"
+	exec 9>"$STATE/lock"
+	flock -w 60 9 || die "another save to the stick did not finish in a minute"
+}
+
+# Encrypt new and changed reports from ~/work/reports to the stick (public key only).
+seal_reports() {
+	"$SETUP" --stick "$MNT" reports seal --from "$REPORTS" --state "$STATE/reports.json"
+}
+
 stored() { "$SETUP" --stick "$MNT" status 2>/dev/null | sed -n 's/^Secrets: //p'; }
 
 status() {
@@ -73,6 +90,7 @@ status() {
 		echo "Vault:   $state"
 		echo "Stored:  $(stored)"
 		echo "On:      $(partition), mounted at $MNT"
+		"$SETUP" --stick "$MNT" status 2>/dev/null | grep -E '^(Sign-ins|Reports):' || true
 	fi
 }
 
@@ -81,21 +99,46 @@ unlock() {
 	mount_stick || die "this stick has no POCKETAGENT partition"
 	has_vault || die "no vault on this stick yet; set one up with: pa-vault setup"
 	sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0700 "$SECRETS"
-	"$SETUP" --stick "$MNT" unlock --to "$SECRETS"
+	"$SETUP" --stick "$MNT" unlock --to "$SECRETS" --home "$HOME"
 }
 
+# Save what changed: reports always (when there is a vault), sign-in files only when the
+# vault was unlocked in this session (pocketagent-setup checks).
+save() {
+	take_lock
+	mount_stick 2>/dev/null || return 0
+	has_vault || return 0
+	local failed=0
+	seal_reports || failed=1
+	"$SETUP" --stick "$MNT" sync --to "$SECRETS" --home "$HOME" || failed=1
+	return "$failed"
+}
+
+# Save, then wipe. /run and the home folder are RAM: removing the files is enough, there
+# is no disk copy to overwrite. pocketagent-setup wipes even when the stick is gone; it
+# then says it could not save.
 lock() {
+	take_lock
+	if mount_stick 2>/dev/null && has_vault; then
+		seal_reports || echo "Not every report could be saved to the stick." >&2
+	fi
 	if [ -d "$SECRETS" ]; then
-		# /run is RAM: removing the files is enough, there is no disk copy to overwrite.
+		"$SETUP" --stick "$MNT" lock --to "$SECRETS" --home "$HOME" || true
+		# Whatever happened above, nothing decrypted stays in the unlock folder.
 		find "$SECRETS" -mindepth 1 -delete 2>/dev/null || sudo find "$SECRETS" -mindepth 1 -delete
 	fi
-	echo "Locked: the decrypted secrets are gone from RAM. Agents started from now on are signed out."
+	echo "Locked: the decrypted sign-ins are gone from RAM. Agents started from now on are signed out."
 }
 
 setup() {
 	need_terminal "setting up the vault"
 	mount_stick || die "this stick has no POCKETAGENT partition; write a newer image to it"
 	"$SETUP" --stick "$MNT"
+	if has_vault && ! is_unlocked; then
+		echo
+		echo "Unlock the vault now, so this session uses it and keeps the sign-ins you make."
+		unlock
+	fi
 }
 
 add() {
@@ -134,7 +177,7 @@ menu() {
 		elif ! has_vault; then
 			items+=(setup "Set up a vault on this stick")
 		elif is_unlocked; then
-			items+=(lock "Lock: wipe the decrypted sign-ins from RAM")
+			items+=(lock "Lock: save refreshed sign-ins, wipe them from RAM")
 		else
 			items+=(unlock "Unlock with your passphrase")
 		fi
@@ -165,6 +208,7 @@ case ${1:-} in
 	'') menu ;;
 	unlock) unlock ;;
 	lock) lock ;;
+	sync) save ;;
 	setup) setup ;;
 	add) add "${2:?usage: pa-vault add NAME}" ;;
 	status) status "${2:-}" ;;

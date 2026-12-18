@@ -68,7 +68,9 @@ part=$WORK/pocketagent-partition.img
 rm -f "$part"
 truncate -s 256M "$part"
 mkfs.fat -F 32 -s 1 -n POCKETAGENT "$part" >/dev/null
-mcopy -i "$part" "$ROOT/stick/POCKETAGENT.txt" ::/POCKETAGENT.txt
+# Everything in stick/: POCKETAGENT.txt, and the setup skill for an agent on your own
+# computer (AGENTS.md, CLAUDE.md, GEMINI.md, .claude/skills/pocketagent-setup/).
+mcopy -s -i "$part" "$ROOT"/stick/* "$ROOT"/stick/.claude ::/
 mmd -i "$part" ::/setup
 mcopy -i "$part" "$DIST"/pocketagent-setup-* ::/setup/
 # The first MBR slot the boot setup leaves free; the replayed boot setup keeps the rest.

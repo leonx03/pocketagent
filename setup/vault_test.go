@@ -69,7 +69,7 @@ func TestPutWithoutPassphraseAndUnlock(t *testing.T) {
 	}
 
 	out := filepath.Join(t.TempDir(), "run")
-	got, err := v.Unlock(testPass, out)
+	got, err := v.Unlock(testPass, out, "")
 	if err != nil || len(got) != 1 {
 		t.Fatalf("Unlock: %v %v", got, err)
 	}
@@ -88,7 +88,7 @@ func TestPutWithoutPassphraseAndUnlock(t *testing.T) {
 		}
 	}
 
-	if _, err := v.Unlock("wrong words here", t.TempDir()); !errors.Is(err, ErrBadPassphrase) {
+	if _, err := v.Unlock("wrong words here", t.TempDir(), ""); !errors.Is(err, ErrBadPassphrase) {
 		t.Fatalf("Unlock with a wrong passphrase: %v", err)
 	}
 }

@@ -1,0 +1,20 @@
+# Save to the stick's vault as soon as something worth keeping changes (decision 0002):
+# a report in ~/work/reports, or an agent's own sign-in file (a refreshed token). The
+# service encrypts to the vault's public key, so this works while the vault is locked;
+# sign-in files are only saved when it was unlocked in this session. The user is agent
+# (live-config, username=agent in the boot menu). The paths match credFiles in
+# setup/files.go.
+[Unit]
+Description=pocketagent: watch reports and sign-ins, to save them to the stick
+
+[Path]
+PathChanged=/home/agent/work/reports
+PathChanged=/home/agent/.claude/.credentials.json
+PathChanged=/home/agent/.codex/auth.json
+PathChanged=/home/agent/.gemini/oauth_creds.json
+PathChanged=/home/agent/.gemini/google_accounts.json
+PathChanged=/home/agent/.local/share/opencode/auth.json
+Unit=pocketagent-vault-save.service
+
+[Install]
+WantedBy=multi-user.target
