@@ -73,6 +73,15 @@ stored() { "$SETUP" --stick "$MNT" status 2>/dev/null | sed -n 's/^Secrets: //p'
 status() {
 	local short=${1:-}
 	if ! mount_stick 2>/dev/null; then
+		if [ -n "$(partition)" ]; then
+			# Found but not mountable: the live system holds the whole disk, because Windows
+			# dropped the image's own entry from the partition table (setup/layout.go).
+			if [ -n "$short" ]; then echo "cannot open the POCKETAGENT partition: repair with pocketagent-setup layout"; else
+				echo "The POCKETAGENT partition cannot be opened: the stick's partition table was rearranged."
+				echo "On your own computer, run pocketagent-setup layout from the POCKETAGENT drive to put it right."
+			fi
+			return 0
+		fi
 		if [ -n "$short" ]; then echo "no POCKETAGENT partition on this stick"; else
 			echo "This stick has no POCKETAGENT partition (an image from before the vault), so there is no vault."
 		fi

@@ -189,6 +189,68 @@ func TestLayoutWriteReadRestore(t *testing.T) {
 	}
 }
 
+// diskpart on Windows writes the table anew without the ISO's entry (type 0x00): what the
+// owner's stick looked like after `pocketagent-setup layout` (2026-12-18).
+func TestUnshuffleDiskpartTable(t *testing.T) {
+	f := fakeStick(t, 128*gb)
+	orig := sector0(t, f)
+	p, err := NewPlan(128*gb, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range p.Parts {
+		bs := make([]byte, sector)
+		copy(bs[0x47:], x.Label+strings.Repeat(" ", 11-len(x.Label)))
+		copy(bs[0x52:], "FAT32   ")
+		apply(t, f, []Write{{x.Start, bs}})
+	}
+	apply(t, f, append(p.EBRs(), Write{0, p.Sector0(orig)}))
+	good := sector0(t, f)
+
+	if UnshuffleSlots(orig) != nil || UnshuffleSlots(good) != nil {
+		t.Fatal("a table in order was taken for a shuffled one")
+	}
+	ext, ok := ExtendedAt(good)
+	if !ok {
+		t.Fatal("no extended partition at 8 GiB in the laid-out table")
+	}
+	// diskpart: slots 2, 3 and the extended partition move up, the boot flag goes.
+	bad := append([]byte(nil), good...)
+	copy(bad[tableAt:], entry{Type: typeEFI, Start: 1000, Size: 8000}.bytes())
+	copy(bad[tableAt+16:], entry{Type: typeFAT32, Start: 3424320, Size: 524288}.bytes())
+	copy(bad[tableAt+32:], entry{Type: 0x05, Start: ext.Start, Size: ext.Size}.bytes())
+	copy(bad[tableAt+48:], make([]byte, 16))
+	apply(t, f, []Write{{0, bad}})
+	if e, ok := ExtendedAt(bad); !ok || e != ext {
+		t.Errorf("extended partition in slot 3: %+v %v, want %+v", e, ok, ext)
+	}
+
+	st, err := CheckStick(f)
+	if err != nil {
+		t.Fatalf("the shuffled stick was refused: %v", err)
+	}
+	if st.Shuffled == nil {
+		t.Fatal("the shuffled table was not noticed")
+	}
+	if !bytes.Equal(st.Shuffled, good) {
+		t.Errorf("put right:\n% x\nwant:\n% x", st.Shuffled[tableAt:512], good[tableAt:512])
+	}
+	if len(st.Laid) != len(p.Parts) {
+		t.Errorf("found %d partitions in the shuffled table, want %d", len(st.Laid), len(p.Parts))
+	}
+	apply(t, f, []Write{{0, st.Shuffled}})
+	if st, err = CheckStick(f); err != nil || st.Shuffled != nil || len(st.Laid) != len(p.Parts) {
+		t.Errorf("after putting it right: %v, shuffled %v, %d partitions", err, st.Shuffled != nil, len(st.Laid))
+	}
+
+	// Anything else stays untouched.
+	other := append([]byte(nil), bad...)
+	copy(other[tableAt+48:], entry{Type: 0x83, Start: 1, Size: 1}.bytes())
+	if UnshuffleSlots(other) != nil {
+		t.Error("a table with an unknown partition was rearranged")
+	}
+}
+
 func TestCheckStickRefuses(t *testing.T) {
 	cases := map[string]func(f *os.File, s0 []byte){
 		"no ISO": func(f *os.File, _ []byte) { apply(t, f, []Write{{16*2048 + 1, []byte("XXXXX")}}) },

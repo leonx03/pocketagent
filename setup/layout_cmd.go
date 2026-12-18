@@ -87,6 +87,19 @@ func cmdLayout(stick string, args []string) error {
 	}
 
 	switch {
+	case st.Shuffled != nil:
+		fmt.Println("Windows rearranged this stick's partition table when the free space was divided:")
+		fmt.Println("the image's own entry is gone, so on the stick the vault, the installers and")
+		fmt.Println("the models cannot be opened. This puts the entries back in their places.")
+		fmt.Println("Only the partition table changes; nothing is formatted or erased.")
+		if sub == "plan" {
+			return nil
+		}
+		fmt.Println()
+		if err := confirmDisk(d); err != nil {
+			return err
+		}
+		return checked(d, stick, st.Shuffled, func() error { return restoreLayout(d, st.Shuffled) })
 	case len(st.Laid) > 0:
 		fmt.Println("The free space is already divided:")
 		printParts(st.Laid)
