@@ -11,7 +11,7 @@ live/                       live-build configuration (lb config/build run in a c
   config/includes.chroot/   files copied into the live system as they are
     etc/pocketagent/        AGENTS.md (the agent's rules), agents.list (which agents)
     etc/pocketagent/tmux.conf      tmux for the agent: the F11 key, the status line
-    usr/local/bin/pocketagent      the start menu
+    usr/local/bin/pocketagent      the start menu: what it shows and what each choice does
     usr/local/bin/pa-qr            the agent's sign-in link as a QR code
     usr/local/sbin/pa-diskguard    the disk guard
     usr/local/sbin/pa-inventory    the machine inventory, a read-only report
@@ -27,6 +27,7 @@ live/                       live-build configuration (lb config/build run in a c
 setup/                      pocketagent-setup (Go): the vault, sign-in files, reports, the stick layout,
                             installers in the slots (setup/keys: the projects' public signing keys),
                             local models (models.list is the catalog)
+  setup/menu/               pa-menu (Go): draws the start menu on the console (decision 0010)
 stick/                      files for the POCKETAGENT partition: POCKETAGENT.txt, the setup skill
 debloat/                    the Windows debloat script, also on the POCKETAGENT partition
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
@@ -51,9 +52,12 @@ docs/                       research, decisions, this file, the roadmap
 2. live-boot mounts the squashfs from the stick and runs the system from RAM.
 3. udev and `pocketagent-diskguard.service` set every disk except the stick read-only.
 4. live-config creates the user `agent` (sudo, no password) and logs it in on every console.
-5. On the first console, `/etc/profile.d/pocketagent.sh` opens the menu: network (nmtui),
-   disks, the installed agents, a shell. A stick with a locked vault first offers to unlock
-   it (see "The vault").
+5. On the first console, `/etc/profile.d/pocketagent.sh` opens the menu: a status bar
+   (Secure Boot, network, disks, vault), the installed agents and the tools on the left, and
+   a pane with the selected item's details and actions on the right. `pa-menu` draws it
+   with the console's own colours, so it looks the same with `nomodeset`; without it,
+   whiptail shows the same choices as one list (decision 0010). A stick with a locked vault
+   opens on "Unlock" (see "The vault").
 6. Picking an agent starts it in tmux, in `~/work`, where the rules sit as `AGENTS.md`,
    `CLAUDE.md` and `GEMINI.md`. The agent asks you to sign in; F11 shows its link as a QR
    code for your phone (see "Signing in").

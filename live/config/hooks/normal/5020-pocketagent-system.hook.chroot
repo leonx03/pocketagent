@@ -3,6 +3,8 @@
 set -eu
 
 chmod 0755 /usr/local/bin/pocketagent /usr/local/sbin/pa-diskguard
+# The start menu's screen (decision 0010), copied in by scripts/build.sh.
+chmod 0755 /usr/local/bin/pa-menu
 chmod 0644 /etc/profile.d/pocketagent.sh /etc/pocketagent/AGENTS.md /etc/pocketagent/agents.list
 chmod 0755 /usr/local/sbin/pa-inventory
 chmod 0755 /usr/local/bin/pa-qr
