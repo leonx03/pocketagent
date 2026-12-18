@@ -16,6 +16,7 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/sbin/pa-diskguard    the disk guard
     usr/local/sbin/pa-inventory    the machine inventory, a read-only report
     usr/local/bin/pa-remote-help   remote help over SSH
+    usr/local/bin/pa-vpn           Mullvad and Tailscale, on or off from the menu
     usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up, save
     etc/systemd/system/pocketagent-vault-*   save reports and sign-ins to the vault
 setup/                      pocketagent-setup (Go): the vault, sign-in files, reports
@@ -195,6 +196,27 @@ What keeps it narrow:
 - Only a person at a terminal can start it, and the agent's rules forbid setting up SSH
   access itself. As with the disk guard, that is a rule, not a wall: the agent has sudo.
 
+## VPN
+
+**VPN** in the menu (`pa-vpn`) turns two VPNs on or off, each on its own. Both are off
+at every boot, and the menu's shut down turns them off. Design and reasons:
+[decision 0005](decisions/0005-vpn.md).
+
+- **Mullvad** hides the machine's IP address. It is plain WireGuard through
+  NetworkManager (in Debian's signed kernel), with the stick's own Mullvad key from the
+  vault. On: fetch Mullvad's server list, pick an active server in the country (default
+  `nl`, `pa-vpn mullvad on de` for another), import the connection from a root-only file
+  in RAM, send all DNS to Mullvad, and check with am.i.mullvad.net. Off deletes the
+  connection.
+- **Tailscale** reaches your own computers. The package comes from Tailscale's repository
+  (hook `5030-pocketagent-vpn`); `tailscaled` is off at boot. On: join with the auth key
+  from the vault, or show the sign-in link as a QR code. Shields up (nothing in the
+  tailnet reaches the stick) and no MagicDNS (use the 100.x addresses it shows). Off logs
+  out, so the stick leaves the tailnet at once.
+
+Turning one on needs a person at a terminal, as remote help does. The menu and
+`pocketagent status` show what is on.
+
 ## Secrets
 
 No keys, tokens or personal data are in the image. Your sign-ins live only in the
@@ -238,6 +260,8 @@ without a terminal it refuses (`--stdin` is for tests).
 | `anthropic` | `ANTHROPIC_API_KEY` | opencode |
 | `openai` | `OPENAI_API_KEY` | Codex CLI, opencode |
 | `gemini` | `GEMINI_API_KEY` | Gemini CLI |
+| `mullvad` | `MULLVAD_WIREGUARD` | none: pa-vpn (`PRIVATEKEY,ADDRESS` from a Mullvad WireGuard config) |
+| `tailscale` | `TS_AUTHKEY` | none: pa-vpn (an ephemeral, reusable auth key) |
 
 **On the stick.** `pa-vault` finds the `POCKETAGENT` partition on the boot disk (the disk
 guard leaves that disk writable), mounts it at `/run/pocketagent/stick` for the user only,
