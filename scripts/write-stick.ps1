@@ -139,6 +139,7 @@ function Invoke-WriteStick {
     if ($sector -le 0 -or ($Hold % $sector) -or ($Chunk % $sector)) { throw "disk $number has an unsupported sector size ($sector)" }
 
     Write-Host ''
+    Write-Host 'Chosen disk:'
     Show-Disk $d
     Write-Host ''
     Write-Host "Everything on disk $number will be erased. This cannot be undone." -ForegroundColor Yellow
