@@ -91,6 +91,15 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	else
 		ok "no SSH host keys in the image"
 	fi
+	# The hardware workshop: pa-workshop and the tools it drives.
+	has /usr/local/sbin/pa-workshop "hardware workshop (pa-workshop)"
+	has /usr/local/lib/pocketagent/workshop.py "hardware workshop (workshop.py)"
+	has /usr/bin/stress-ng "stress-ng (CPU stress test)"
+	has /usr/sbin/memtester "memtester (memory stress test)"
+	has /usr/bin/vkmark "vkmark (graphics stress test)"
+	has /usr/bin/fio "fio (disk read test)"
+	has /usr/sbin/badblocks "badblocks (disk surface scan)"
+	has /usr/bin/fwupdmgr "fwupd (firmware updates)"
 	echo "== build-info"
 	unsquashfs -cat "$tmp/filesystem.squashfs" etc/pocketagent/build-info 2>/dev/null || bad "no /etc/pocketagent/build-info"
 else
