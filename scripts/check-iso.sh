@@ -245,6 +245,16 @@ if awk '$1 == 4 { used = 1 } END { exit used }' <<<"$table"; then
 else
 	bad "MBR slot 4 is used, the stick layout needs it"
 fi
+# pocketagent-setup puts slot 1 back after Windows' diskpart drops it (UnshuffleSlots in
+# setup/layout.go), assuming this shape: active, type 0x00, from sector 64 up to POCKETAGENT.
+slot1=$(od -An -tu1 -j446 -N16 "$iso" | tr -s ' \n' ' ' | awk '{
+	printf "%d %d %d %d", $1, $5, $9 + 256 * ($10 + 256 * ($11 + 256 * $12)), $13 + 256 * ($14 + 256 * ($15 + 256 * $16)) }')
+pa_start=$(awk '$1 == 3 { print $3 }' <<<"$table")
+if [ "$slot1" = "128 0 64 $((pa_start - 64))" ]; then
+	ok "MBR slot 1 is the ISO from sector 64 up to POCKETAGENT, as pocketagent-setup restores it"
+else
+	bad "MBR slot 1 is not what pocketagent-setup restores after diskpart: boot, type, start, size = $slot1; POCKETAGENT at $pa_start"
+fi
 end=$(awk '{ e = $3 + $4; if (e > m) m = e } END { print m + 0 }' <<<"$table")
 if [ "$end" -le $((8 * 1024 * 1024 * 2)) ]; then
 	ok "the image ends at $((end / 2048)) MiB, inside the first 8 GiB"

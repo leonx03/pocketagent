@@ -42,6 +42,11 @@ const (
 	typeFAT32    = 0x0c // FAT32, LBA
 	typeExFAT    = 0x07 // exFAT (and NTFS) share this MBR type
 	typeEFI      = 0xef
+
+	// isoOffset is where slot 1 of every pocketagent image starts: xorriso's partition
+	// offset (16 blocks of 2048 bytes), where a second ISO 9660 superblock lets Linux
+	// mount the image as partition 1.
+	isoOffset = 64
 )
 
 // Part is one logical partition in the plan.
@@ -185,6 +190,7 @@ func (p Plan) EBRs() []Write {
 // Stick is what CheckStick found on a disk.
 type Stick struct {
 	Table    [4]entry
+	Shuffled []byte // if not nil: Windows moved the image's slots up; sector 0 put right
 	Laid     []Part // logical partitions, if slot 4 holds an extended partition
 	Orphan   []Part // logical partitions found at ImageZone while slot 4 is empty
 	OrphanSz int64  // the extended partition they need
@@ -202,6 +208,10 @@ func CheckStick(r io.ReaderAt) (Stick, error) {
 	t, err := readMBR(sec0)
 	if err != nil {
 		return st, err
+	}
+	if fixed := UnshuffleSlots(sec0); fixed != nil {
+		st.Shuffled = fixed
+		t, _ = readMBR(fixed)
 	}
 	st.Table = t
 	pvd := make([]byte, 72)
@@ -343,4 +353,71 @@ func (p Plan) DiskpartScript(disk int) string {
 		b.WriteString("assign\n")
 	}
 	return b.String()
+}
+
+// Windows' diskpart writes the whole partition table again when it adds a partition, and
+// it leaves out entries of type 0x00. Slot 1 of a hybrid ISO is such an entry (the ISO
+// itself), so after `create partition extended` the EFI partition sits in slot 1,
+// POCKETAGENT in slot 2 and the extended partition in slot 3. The stick still boots, but
+// Linux no longer has a partition 1 with the ISO: live-boot mounts the whole disk, and
+// then the kernel opens none of its partitions (no vault, no installers, no models).
+
+// isoEntry is slot 1 of a pocketagent image: the ISO from isoOffset up to the POCKETAGENT
+// partition, active. scripts/check-iso.sh checks every built image against this.
+func isoEntry(pocketagentStart uint32) entry {
+	return entry{Boot: 0x80, Type: typeEmpty, Start: isoOffset, Size: pocketagentStart - isoOffset}
+}
+
+// UnshuffleSlots returns sector 0 with the image's slots back in their places (1: the ISO,
+// 2: its EFI partition, 3: POCKETAGENT, 4: the extended partition) when diskpart moved them
+// up, and nil for any other table. Only the 64 bytes of the table change.
+func UnshuffleSlots(sec0 []byte) []byte {
+	t, err := readMBR(sec0)
+	if err != nil {
+		return nil
+	}
+	var esp, pa, ext *entry
+	for i := range t {
+		e := &t[i]
+		switch {
+		case e.empty():
+		case e.Type == typeEFI && esp == nil:
+			esp = e
+		case e.Type == typeFAT32 && pa == nil:
+			pa = e
+		case (e.Type == typeExtended || e.Type == typeExtChain) && ext == nil && int64(e.Start)*sector == ImageZone:
+			ext = e
+		default:
+			return nil // the ISO's own entry is still there, or something unknown
+		}
+	}
+	if esp == nil || pa == nil || ext == nil || pa.Start <= isoOffset || esp.Start >= pa.Start {
+		return nil
+	}
+	s := append([]byte(nil), sec0[:sector]...)
+	slots := []entry{
+		isoEntry(pa.Start),
+		{Type: typeEFI, Start: esp.Start, Size: esp.Size},
+		{Type: typeFAT32, Start: pa.Start, Size: pa.Size},
+		{Type: typeExtended, Start: ext.Start, Size: ext.Size},
+	}
+	for i, e := range slots {
+		copy(s[tableAt+16*i:], e.bytes())
+	}
+	return s
+}
+
+// ExtendedAt returns the entry of the extended partition at ImageZone, in whichever slot
+// it is.
+func ExtendedAt(sec0 []byte) (entry, bool) {
+	t, err := readMBR(sec0)
+	if err != nil {
+		return entry{}, false
+	}
+	for _, e := range t {
+		if (e.Type == typeExtended || e.Type == typeExtChain) && int64(e.Start)*sector == ImageZone {
+			return entry{Type: typeExtended, Start: e.Start, Size: e.Size}, true
+		}
+	}
+	return entry{}, false
 }
