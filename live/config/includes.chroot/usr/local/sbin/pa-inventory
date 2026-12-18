@@ -1,0 +1,949 @@
+#!/usr/bin/env bash
+# pa-inventory: a read-only report about the machine the stick has booted on: model, serial,
+# firmware, CPU, memory, disks with SMART health, battery, network adapters and GPU.
+#
+#   sudo pa-inventory     write ~/work/reports/YYYY-MM-DD-inventory.md and print its path
+#   pa-inventory --help   this text
+#
+# Read-only: it mounts nothing, starts no SMART self-test and writes nothing to a disk of the
+# machine. Every command has a time limit, so a dying disk cannot make it hang. The report
+# belongs to the user who ran sudo (agent on the stick), not to root.
+set -euo pipefail
+
+SYS=/sys
+PROC=/proc
+DISKGUARD=/usr/local/sbin/pa-diskguard
+INFO=/etc/pocketagent/build-info
+SMART_TIMEOUT=20
+
+die() { echo "pa-inventory: $*" >&2; exit 1; }
+usage() { sed -n '2,10s/^# \{0,1\}//p' "$0"; }
+
+# Progress for the person at the screen. Fd 3 is the terminal; the stderr of a part is captured.
+say() { echo "pa-inventory: $*" >&3; }
+
+# A line for the "Attention" list at the top of the report.
+note() { printf '%s\n' "$*" >>"$tmp/attention"; }
+
+# run SECONDS FILE COMMAND...: run a read-only command with a time limit. Its output goes to
+# FILE, its errors to FILE.err. Returns the command's exit status, or 124 when time ran out.
+# A process stuck on a dying disk may not even die from SIGKILL, so after the limit we stop
+# waiting for it rather than hang with it.
+run() {
+	local limit=$1 out=$2 end pid
+	shift 2
+	end=$((SECONDS + limit))
+	"$@" >"$out" 2>"$out.err" &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ "$SECONDS" -gt "$end" ]; then
+			kill -KILL "$pid" 2>/dev/null || true
+			echo "no answer within $limit s" >>"$out.err"
+			return 124
+		fi
+		sleep 0.05
+	done
+	wait "$pid"
+}
+
+# The first line of a file, trimmed; empty when there is none.
+value() {
+	local v=""
+	{ IFS= read -r v <"$1"; } 2>/dev/null || true
+	v=${v#"${v%%[![:space:]]*}"}
+	printf '%s' "${v%"${v##*[![:space:]]}"}"
+}
+
+# The arguments that are not empty, joined by spaces.
+words() {
+	local out="" w
+	for w in "$@"; do
+		if [ -n "$w" ]; then out="${out:+$out }$w"; fi
+	done
+	printf '%s' "$out"
+}
+
+# True for text a maker left at its default instead of a real value.
+placeholder() {
+	case ${1,,} in
+		'' | 'to be filled by o.e.m.' | 'default string' | 'not specified' | 'not applicable') return 0 ;;
+		'system product name' | 'system manufacturer' | 'system version' | 'system serial number') return 0 ;;
+		'base board serial number' | 'chassis serial number' | 'none' | 'unknown' | 'invalid') return 0 ;;
+		'o.e.m.' | 'oem' | 'n/a' | 'x.x' | '0' | '00000000' | '0123456789' | '123456789') return 0 ;;
+	esac
+	return 1
+}
+
+# A firmware value for the report: "not reported" when empty, marked when it is a placeholder.
+shown() {
+	if [ -z "$1" ]; then
+		echo "not reported"
+	elif placeholder "$1"; then
+		echo "$1 (a placeholder: the maker did not set it)"
+	else
+		echo "$1"
+	fi
+}
+
+# The last part of the path a symlink points to (a driver's or a bus's name); empty if none.
+link_name() {
+	local target
+	target=$(readlink "$1" 2>/dev/null) || return 0
+	printf '%s' "${target##*/}"
+}
+
+# Tab-separated lines on stdin, the first one the header, as a Markdown table with aligned
+# columns. Empty cells show as "-".
+md_table() {
+	awk -F '\t' '
+		{
+			for (i = 1; i <= NF; i++) {
+				c = $i
+				gsub(/\|/, "/", c)
+				if (c == "") c = "-"
+				cell[NR, i] = c
+				if (length(c) > w[i]) w[i] = length(c)
+			}
+			if (NF > n) n = NF
+		}
+		END {
+			for (i = 1; i <= n; i++) if (w[i] < 3) w[i] = 3
+			for (r = 1; r <= NR; r++) {
+				line = "|"
+				for (i = 1; i <= n; i++) line = line " " sprintf("%-" w[i] "s", cell[r, i]) " |"
+				print line
+				if (r > 1) continue
+				line = "|"
+				for (i = 1; i <= n; i++) {
+					dashes = ""
+					while (length(dashes) < w[i]) dashes = dashes "-"
+					line = line " " dashes " |"
+				}
+				print line
+			}
+		}'
+}
+
+# PCI devices from lspci, one per line: slot, class code, name with [vendor:device] IDs, and
+# driver ("-" for none). Read once and kept for the next part. Fails when lspci does not answer.
+pci_list() {
+	if [ ! -e "$tmp/pci.tsv" ]; then
+		run 10 "$tmp/lspci" lspci -Dvmmnnk || return 1
+		awk '
+			# The hex ID in brackets at the end of an lspci -nn name: "Intel Corporation [8086]" -> 8086.
+			function id(s) {
+				if (match(s, /\[[0-9a-fA-F]+\]$/)) return substr(s, RSTART + 1, RLENGTH - 2)
+				return ""
+			}
+			function strip(s) {
+				sub(/ *\[[0-9a-fA-F]+\]$/, "", s)
+				return s
+			}
+			BEGIN { RS = ""; FS = "\n" }
+			{
+				slot = class = vendor = device = driver = ""
+				for (i = 1; i <= NF; i++) {
+					key = $i
+					sub(/:.*/, "", key)
+					val = $i
+					sub(/^[^:]*:[ \t]*/, "", val)
+					if (key == "Slot") slot = val
+					else if (key == "Class") class = val
+					else if (key == "Vendor") vendor = val
+					else if (key == "Device") device = val
+					else if (key == "Driver") driver = val
+				}
+				if (slot == "") next
+				name = strip(vendor) " " strip(device)
+				if (id(vendor) != "" && id(device) != "") name = name " [" id(vendor) ":" id(device) "]"
+				code = id(class)
+				printf "%s\t%s\t%s\t%s\n", slot, (code == "" ? "-" : code), name, (driver == "" ? "-" : driver)
+			}' "$tmp/lspci" >"$tmp/pci.tsv"
+	fi
+	cat "$tmp/pci.tsv"
+}
+
+# SMBIOS chassis type number as words.
+chassis() {
+	case $1 in
+		3 | 4 | 5 | 6 | 7 | 15 | 16 | 24) echo "desktop" ;;
+		8 | 9 | 10 | 14) echo "laptop" ;;
+		31 | 32) echo "convertible or detachable laptop" ;;
+		30) echo "tablet" ;;
+		13) echo "all-in-one" ;;
+		35 | 36) echo "mini PC" ;;
+		17 | 23 | 25 | 28) echo "server" ;;
+		'') echo "not reported" ;;
+		*) echo "other (chassis type $1)" ;;
+	esac
+}
+
+secure_boot() {
+	local out first state
+	if [ ! -d "$SYS/firmware/efi" ]; then
+		echo "not available (BIOS boot)"
+		return 0
+	fi
+	run 10 "$tmp/mokutil" mokutil --sb-state || true
+	out=$(cat "$tmp/mokutil" "$tmp/mokutil.err" 2>/dev/null) || true
+	first=${out%%$'\n'*}
+	case $out in
+		*"SecureBoot enabled"*) state=on ;;
+		*"SecureBoot disabled"*) state=off ;;
+		*) state="unknown (mokutil: ${first:-no answer})" ;;
+	esac
+	case $out in *"Setup Mode"*) state="$state; the firmware is in setup mode (no platform key)" ;; esac
+	case $out in *"validation is disabled"*) state="$state; shim does not check signatures" ;; esac
+	echo "$state"
+}
+
+tpm() {
+	local dir="$SYS/class/tpm/tpm0"
+	if [ ! -e "$dir" ]; then
+		echo "none found (none fitted, or turned off in the firmware)"
+		return 0
+	fi
+	case $(value "$dir/tpm_version_major") in
+		2) echo "yes, TPM 2.0" ;;
+		1) echo "yes, TPM 1.2" ;;
+		*)
+			if [ -e "$SYS/class/tpmrm/tpmrm0" ]; then echo "yes, TPM 2.0"; else echo "yes, version unknown"; fi
+			;;
+	esac
+}
+
+section_machine() {
+	local id="$SYS/class/dmi/id" version serial date boot bits
+	say "machine and firmware"
+	echo "## Machine"
+	echo
+	version=$(value "$id/product_version")
+	serial=$(value "$id/board_serial")
+	date=$(value "$id/bios_date")
+	if [[ $date =~ ^([0-9]{2})/([0-9]{2})/([0-9]{4})$ ]]; then
+		date="${BASH_REMATCH[3]}-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+	fi
+	if [ -d "$SYS/firmware/efi" ]; then
+		bits=$(value "$SYS/firmware/efi/fw_platform_size")
+		boot="UEFI${bits:+ ($bits-bit)}"
+	else
+		boot="BIOS (legacy, or UEFI with CSM)"
+	fi
+	echo "- Vendor: $(shown "$(value "$id/sys_vendor")")"
+	echo "- Model: $(shown "$(value "$id/product_name")")"
+	if ! placeholder "$version"; then echo "- Version: $version"; fi
+	echo "- Serial: $(shown "$(value "$id/product_serial")")"
+	echo "- Form factor: $(chassis "$(value "$id/chassis_type")")"
+	echo "- Board: $(shown "$(words "$(value "$id/board_vendor")" "$(value "$id/board_name")")")${serial:+, serial $(shown "$serial")}"
+	echo "- Firmware: $(shown "$(words "$(value "$id/bios_vendor")" "$(value "$id/bios_version")")")${date:+, $date}"
+	echo "- Boot mode: $boot"
+	echo "- Secure Boot: $(secure_boot)"
+	echo "- TPM: $(tpm)"
+}
+
+section_cpu() {
+	local model="" sockets=0 cores=0 threads=0 max=0 khz f
+	say "CPU"
+	echo "## CPU"
+	echo
+	# /proc/cpuinfo has one paragraph per logical CPU; cores are the distinct (socket, core) pairs.
+	awk '
+		BEGIN { RS = ""; FS = "\n" }
+		{
+			phys = core = "?"
+			for (i = 1; i <= NF; i++) {
+				key = $i
+				sub(/[ \t]*:.*/, "", key)
+				val = $i
+				sub(/^[^:]*:[ \t]*/, "", val)
+				if (key == "model name" && model == "") model = val
+				else if (key == "physical id") phys = val
+				else if (key == "core id") core = val
+			}
+			threads++
+			if (core != "?" && !((phys, core) in seen)) { seen[phys, core] = 1; cores++ }
+			if (phys != "?" && !(phys in socket)) { socket[phys] = 1; sockets++ }
+		}
+		END { printf "%s\t%d\t%d\t%d\n", (model == "" ? "-" : model), sockets, cores, threads }
+	' "$PROC/cpuinfo" >"$tmp/cpu" || true
+	IFS=$'\t' read -r model sockets cores threads <"$tmp/cpu" || true
+	for f in "$SYS"/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+		khz=$(value "$f")
+		if [[ $khz =~ ^[0-9]+$ ]] && [ "$khz" -gt "$max" ]; then max=$khz; fi
+	done
+	echo "- Model: $(shown "${model#-}")"
+	if [ "${cores:-0}" -gt 0 ] && [ "${sockets:-0}" -gt 1 ]; then
+		echo "- Cores: $cores, threads: $threads, in $sockets sockets"
+	elif [ "${cores:-0}" -gt 0 ]; then
+		echo "- Cores: $cores, threads: $threads"
+	else
+		echo "- Threads: ${threads:-not reported}"
+	fi
+	if [ "$max" -gt 0 ]; then
+		printf -- '- Top speed: %d.%02d GHz\n' $((max / 1000000)) $((max % 1000000 / 10000))
+	fi
+}
+
+# Megabytes as gigabytes, counted in 1024s as firmware and dmidecode do: 32768 -> "32 GB".
+gb() {
+	local tenths=$((($1 * 10 + 512) / 1024))
+	if [ $((tenths % 10)) -eq 0 ]; then
+		echo "$((tenths / 10)) GB"
+	else
+		echo "$((tenths / 10)).$((tenths % 10)) GB"
+	fi
+}
+
+section_memory() {
+	local kb mb slot size type speed maker part slots=0 used=0 total=0
+	say "memory"
+	echo "## Memory"
+	echo
+	kb=$(awk '/^MemTotal:/ { print $2; exit }' "$PROC/meminfo" 2>/dev/null) || kb=""
+	run 10 "$tmp/dmi17" dmidecode --type 17 || true
+	# One line per memory slot (SMBIOS type 17): megabytes (0 for an empty slot), slot,
+	# size, type, speed, manufacturer, part number.
+	awk '
+		function dash(s) { return (s == "" ? "-" : s) }
+		BEGIN { RS = ""; FS = "\n" }
+		/DMI type 17,/ {
+			size = slot = bank = type = speed = conf = maker = part = ""
+			for (i = 1; i <= NF; i++) {
+				line = $i
+				sub(/^[ \t]+/, "", line)
+				if (index(line, ":") == 0) continue
+				key = line
+				sub(/:.*/, "", key)
+				val = line
+				sub(/^[^:]*:[ \t]*/, "", val)
+				if (key == "Size") size = val
+				else if (key == "Locator") slot = val
+				else if (key == "Bank Locator") bank = val
+				else if (key == "Type") type = val
+				else if (key == "Speed") speed = val
+				else if (key == "Configured Memory Speed" || key == "Configured Clock Speed") conf = val
+				else if (key == "Manufacturer") maker = val
+				else if (key == "Part Number") part = val
+			}
+			if (conf != "" && conf != "Unknown") speed = conf
+			if (bank != "" && bank != "Not Specified") slot = slot " (" bank ")"
+			mb = -1
+			n = size
+			sub(/ .*/, "", n)
+			if (size == "" || size ~ /^No Module/) mb = 0
+			else if (size ~ / TB$/) mb = n * 1048576
+			else if (size ~ / GB$/) mb = n * 1024
+			else if (size ~ / MB$/) mb = n
+			else if (size ~ / kB$/) mb = n / 1024
+			if (mb == 0) { size = "empty"; type = speed = maker = part = "" }
+			printf "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", mb, dash(slot), dash(size), dash(type), dash(speed), dash(maker), dash(part)
+		}
+	' "$tmp/dmi17" >"$tmp/memory" || true
+	printf 'Slot\tSize\tType\tSpeed\tManufacturer\tPart number\n' >"$tmp/memory.tsv"
+	while IFS=$'\t' read -r mb slot size type speed maker part; do
+		slots=$((slots + 1))
+		if [ "$mb" -gt 0 ]; then
+			used=$((used + 1))
+			total=$((total + mb))
+		fi
+		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$slot" "$size" "$type" "$speed" "$maker" "$part" >>"$tmp/memory.tsv"
+	done <"$tmp/memory"
+	if [ "$total" -gt 0 ]; then
+		echo "- Installed: $(gb "$total") in $used of $slots slots"
+	else
+		echo "- Installed: not reported by the firmware"
+	fi
+	if [[ $kb =~ ^[0-9]+$ ]]; then echo "- Usable by Linux: $(gb $((kb / 1024)))"; fi
+	if [ "$slots" -gt 0 ]; then
+		echo
+		md_table <"$tmp/memory.tsv"
+	fi
+}
+
+section_disks() {
+	local dev type bytes name rc stick error
+	say "disks"
+	echo "## Disks"
+	echo
+	mkdir -p "$tmp/smart"
+	if ! run 10 "$tmp/lsblk.json" lsblk --json --bytes --paths \
+		-o NAME,TYPE,TRAN,ROTA,SIZE,VENDOR,MODEL,SERIAL,REV,FSTYPE,LABEL,PARTTYPENAME ||
+		! run 10 "$tmp/disks" lsblk --nodeps --noheadings --paths --bytes -o NAME,TYPE,SIZE; then
+		error=$(value "$tmp/disks.err")
+		echo "lsblk did not answer: ${error:-$(value "$tmp/lsblk.json.err")}"
+		note "The disks could not be listed: lsblk did not answer."
+		return 0
+	fi
+	run 10 "$tmp/guard.txt" "$DISKGUARD" status || true
+	stick=$(awk '$2 == "the" && $3 == "stick" { print $1 }' "$tmp/guard.txt")
+	# SMART for every disk but the stick: a USB bridge that chokes on a SMART query could take
+	# the running system down with it. smartctl -a only reads; never -t (self-test) or -s.
+	while read -r dev type bytes; do
+		[ "$type" = disk ] || continue
+		case $dev in /dev/zram* | /dev/ram*) continue ;; esac
+		name=${dev##*/}
+		if [ -n "$stick" ] && [ "$dev" = "$stick" ]; then
+			echo stick >"$tmp/smart/$name.rc"
+		elif [ "$bytes" = 0 ]; then
+			echo empty >"$tmp/smart/$name.rc"
+		else
+			say "SMART of $dev (at most $SMART_TIMEOUT s)"
+			rc=0
+			run "$SMART_TIMEOUT" "$tmp/smart/$name.json" smartctl --json -a "$dev" || rc=$?
+			echo "$rc" >"$tmp/smart/$name.rc"
+		fi
+	done <"$tmp/disks"
+	# Disks table, then one block per disk; problems go to the Attention list.
+	python3 - "$tmp" "$SMART_TIMEOUT" <<'EOF'
+import json
+import os
+import sys
+
+tmp, limit = sys.argv[1], sys.argv[2]
+notes = []
+
+NVME_WARNINGS = (
+	(0x01, "spare capacity is below its threshold"),
+	(0x02, "its temperature is outside its limits"),
+	(0x04, "its reliability is degraded"),
+	(0x08, "it has put itself in read-only mode"),
+	(0x10, "its volatile memory backup failed"),
+	(0x20, "its persistent memory region is read-only"),
+)
+
+
+def load(path):
+	try:
+		with open(path, encoding="utf-8", errors="replace") as f:
+			return json.load(f)
+	except (OSError, ValueError):
+		return None
+
+
+def read(path):
+	try:
+		with open(path, encoding="utf-8", errors="replace") as f:
+			return f.read()
+	except OSError:
+		return ""
+
+
+def clean(v):
+	if v is None or v is False:
+		return ""
+	return " ".join(str(v).split())
+
+
+def is_int(v):
+	return isinstance(v, int) and not isinstance(v, bool)
+
+
+def number(v):
+	return "{:,}".format(v) if is_int(v) else clean(v)
+
+
+def size(n, base):
+	try:
+		n = float(n)
+	except (TypeError, ValueError):
+		return "?"
+	units = ["B", "kB", "MB", "GB", "TB", "PB"] if base == 1000 else ["B", "KiB", "MiB", "GiB", "TiB", "PiB"]
+	i = 0
+	while n >= base and i < len(units) - 1:
+		n /= base
+		i += 1
+	return "%d B" % n if i == 0 else "%.1f %s" % (n, units[i])
+
+
+def table(rows):
+	rows = [[clean(c).replace("|", "/") or "-" for c in row] for row in rows]
+	widths = [max(3, max(len(row[i]) for row in rows)) for i in range(len(rows[0]))]
+	lines = []
+	for n, row in enumerate(rows):
+		lines.append("| " + " | ".join(c.ljust(w) for c, w in zip(row, widths)) + " |")
+		if n == 0:
+			lines.append("| " + " | ".join("-" * w for w in widths) + " |")
+	return "\n".join(lines)
+
+
+def kind(dev, smart):
+	name = os.path.basename(dev.get("name") or "")
+	tran = clean(dev.get("tran")).lower()
+	if tran == "nvme" or name.startswith("nvme"):
+		return "NVMe"
+	if tran == "usb":
+		return "USB"
+	if tran in ("sata", "ata", "sas"):
+		label = "SATA" if tran == "sata" else tran.upper()
+		rpm = smart.get("rotation_rate")
+		if is_int(rpm):
+			return label + (" SSD" if rpm == 0 else " HDD, %d rpm" % rpm)
+		return label + (" HDD" if dev.get("rota") in (True, 1, "1") else " SSD")
+	if name.startswith("mmcblk"):
+		return "eMMC or SD card"
+	if name.startswith("vd"):
+		return "virtio (virtual machine)"
+	return tran.upper() or "unknown"
+
+
+def model(dev, smart):
+	name = clean(smart.get("model_name"))
+	if name:
+		return name
+	vendor, name = clean(dev.get("vendor")), clean(dev.get("model"))
+	if vendor and vendor.upper() != "ATA" and not name.lower().startswith(vendor.lower()):
+		name = (vendor + " " + name).strip()
+	return name
+
+
+def health_of(path, rc, data):
+	"""SMART health in a word or two, the key numbers as (label, value), and the problems."""
+	details, problems = [], []
+	if rc == "stick":
+		return "not read (the pocketagent stick)", details, problems
+	if rc == "empty":
+		return "not read (no medium)", details, problems
+	if rc == "124":
+		problems.append("SMART gave no answer within %s s, so the disk may be failing" % limit)
+		return "no answer within %s s" % limit, details, problems
+	if not isinstance(data, dict) or not isinstance(data.get("smartctl"), dict):
+		error = [line for line in read(path + ".err").splitlines() if line.strip()]
+		return "not read" + (": " + clean(error[0]) if error else ""), details, problems
+	status = data["smartctl"].get("exit_status")
+	status = status if is_int(status) else 0
+	messages = [clean(m.get("string")) for m in data["smartctl"].get("messages") or [] if isinstance(m, dict) and m.get("string")]
+	passed = (data.get("smart_status") or {}).get("passed")
+	support = data.get("smart_support") or {}
+	if passed is True:
+		health = "PASSED"
+	elif passed is False:
+		health = "FAILED"
+		problems.append("SMART says the disk is failing")
+	elif support.get("available") is True and support.get("enabled") is False:
+		health = "not available: SMART is turned off in the disk"
+	else:
+		health = "not available" + (": " + messages[0] if messages else "")
+	hours = (data.get("power_on_time") or {}).get("hours")
+	if hours is not None:
+		details.append(("Power-on hours", number(hours)))
+	nvme = data.get("nvme_smart_health_information_log")
+	if isinstance(nvme, dict):
+		used = nvme.get("percentage_used")
+		if is_int(used):
+			details.append(("Percentage used", "%d%%" % used))
+			if used >= 90:
+				problems.append("%d%% of its rated endurance is used" % used)
+		errors = nvme.get("media_errors")
+		if is_int(errors):
+			details.append(("Media errors", number(errors)))
+			if errors > 0:
+				problems.append("%s media errors" % number(errors))
+		warning = nvme.get("critical_warning")
+		if is_int(warning):
+			found = [text for bit, text in NVME_WARNINGS if warning & bit]
+			details.append(("Critical warning", "0x%02x (%s)" % (warning, "; ".join(found) or "none")))
+			problems.extend("critical warning: " + text for text in found)
+		spare, threshold = nvme.get("available_spare"), nvme.get("available_spare_threshold")
+		if is_int(spare):
+			details.append(("Available spare", "%d%%" % spare + (" (threshold %d%%)" % threshold if is_int(threshold) else "")))
+	attributes = {}
+	for attribute in (data.get("ata_smart_attributes") or {}).get("table") or []:
+		if isinstance(attribute, dict):
+			attributes[attribute.get("id")] = attribute
+	for key, label in ((5, "Reallocated sectors"), (197, "Pending sectors"), (198, "Offline uncorrectable sectors")):
+		if key in attributes:
+			raw = (attributes[key].get("raw") or {}).get("value")
+			details.append((label, number(raw)))
+			if is_int(raw) and raw > 0:
+				problems.append("%s %s" % (number(raw), label.lower()))
+	logged = ((data.get("ata_smart_error_log") or {}).get("summary") or {}).get("count")
+	if is_int(logged):
+		details.append(("Errors in the disk's error log", number(logged)))
+	defects = data.get("scsi_grown_defect_list")
+	if is_int(defects):
+		details.append(("Grown defects", number(defects)))
+		if defects > 0:
+			problems.append("%s grown defects" % number(defects))
+	temperature = (data.get("temperature") or {}).get("current")
+	if is_int(temperature):
+		details.append(("Temperature", "%d C" % temperature))
+	# smartctl's exit status bits, see man smartctl.
+	if status & 16:
+		problems.append("an attribute is at or below its failure threshold")
+	elif status & 32:
+		problems.append("an attribute was at or below its failure threshold in the past")
+	if status & 128:
+		problems.append("its self-test log shows a failed test")
+	return health, details, problems
+
+
+blockdevices = (load(os.path.join(tmp, "lsblk.json")) or {}).get("blockdevices")
+if not isinstance(blockdevices, list):
+	print("lsblk gave no readable answer.")
+	notes.append("The disks could not be listed: lsblk gave no readable answer.")
+	blockdevices = None
+disks = [d for d in blockdevices or [] if isinstance(d, dict) and d.get("type") == "disk"
+	and not os.path.basename(d.get("name") or "").startswith(("zram", "ram"))]
+
+guard = {}
+for line in read(os.path.join(tmp, "guard.txt")).splitlines():
+	parts = line.split()
+	if len(parts) >= 2 and parts[0].startswith("/dev/"):
+		guard[parts[0]] = "the stick" if parts[1] == "the" else parts[1]
+
+overview = [["Disk", "Type", "Size", "Model", "Serial", "Disk guard", "SMART"]]
+blocks = []
+for dev in disks:
+	path = dev.get("name") or "?"
+	base = os.path.join(tmp, "smart", os.path.basename(path))
+	rc = read(base + ".rc").strip()
+	data = load(base + ".json") if rc not in ("stick", "empty", "124") else None
+	smart = data if isinstance(data, dict) else {}
+	health, details, problems = health_of(base + ".json", rc, data)
+	what = kind(dev, smart)
+	name = model(dev, smart)
+	serial = clean(smart.get("serial_number")) or clean(dev.get("serial"))
+	firmware = clean(smart.get("firmware_version")) or clean(dev.get("rev"))
+	state = guard.get(path, "unknown")
+	overview.append([path, what, size(dev.get("size"), 1000), name, serial, state, health])
+
+	children = [c for c in dev.get("children") or [] if isinstance(c, dict)]
+	locked = [c.get("name") for c in children if clean(c.get("fstype")).lower() == "bitlocker"]
+	lines = [
+		"### %s: %s, %s" % (path, name or "unknown model", size(dev.get("size"), 1000)),
+		"",
+		"- Type: " + what,
+		"- Size: %s (%s)" % (size(dev.get("size"), 1000), size(dev.get("size"), 1024)),
+		"- Model: " + (name or "not reported"),
+		"- Serial: " + (serial or "not reported"),
+		"- Firmware: " + (firmware or "not reported"),
+		"- Disk guard: " + state,
+		"- SMART health: " + health,
+	]
+	lines += ["- %s: %s" % detail for detail in details]
+	lines.append("- BitLocker: " + ("yes, on " + ", ".join(locked) if locked else "not detected"))
+	lines.append("")
+	if children:
+		rows = [["Partition", "Size", "Type", "Filesystem", "Label"]]
+		for c in children:
+			rows.append([c.get("name"), size(c.get("size"), 1024), c.get("parttypename") or c.get("type"), c.get("fstype"), c.get("label")])
+		lines.append(table(rows))
+	elif clean(dev.get("fstype")):
+		label = clean(dev.get("label"))
+		lines.append("No partition table: the whole disk is one %s filesystem%s." % (clean(dev.get("fstype")), ", labelled " + label if label else ""))
+	else:
+		lines.append("No partitions found.")
+	blocks.append("\n".join(lines))
+
+	who = "%s (%s%s)" % (path, name or "unknown model", ", serial " + serial if serial else "")
+	if problems:
+		notes.append("%s: %s. Do not write to it; copy the data off first." % (who, "; ".join(problems)))
+	for partition in locked:
+		notes.append("%s is encrypted with BitLocker: reading it needs its recovery key." % partition)
+	if state == "WRITABLE":
+		notes.append("%s is writable: someone allowed it with pa-diskguard allow." % who)
+
+if blockdevices is not None:
+	if disks:
+		print(table(overview))
+		print()
+		print("\n\n".join(blocks))
+	else:
+		print("No disks found.")
+with open(os.path.join(tmp, "attention"), "a", encoding="utf-8") as f:
+	for line in notes:
+		f.write(line + "\n")
+EOF
+}
+
+# Energy in µWh as Wh, or charge in µAh as mAh.
+amount() {
+	if [ "$2" = Wh ]; then
+		echo "$(($1 / 1000000)).$(($1 % 1000000 / 100000)) Wh"
+	else
+		echo "$(($1 / 1000)) mAh"
+	fi
+}
+
+section_battery() {
+	local sup key val kind scope status capacity cycles efull edesign cfull cdesign maker model tech online
+	local label full design unit health wear found=0 mains=""
+	say "battery"
+	echo "## Battery"
+	echo
+	for sup in "$SYS"/class/power_supply/*; do
+		if [ ! -e "$sup/uevent" ]; then continue; fi
+		# Battery values come from the firmware (ACPI), which can be slow: through run.
+		run 10 "$tmp/supply" cat "$sup/uevent" || continue
+		kind="" scope="" status="" capacity="" cycles="" efull="" edesign="" cfull="" cdesign=""
+		maker="" model="" tech="" online=""
+		while IFS='=' read -r key val; do
+			case $key in
+				POWER_SUPPLY_TYPE) kind=$val ;;
+				POWER_SUPPLY_SCOPE) scope=$val ;;
+				POWER_SUPPLY_STATUS) status=$val ;;
+				POWER_SUPPLY_CAPACITY) capacity=$val ;;
+				POWER_SUPPLY_CYCLE_COUNT) cycles=$val ;;
+				POWER_SUPPLY_ENERGY_FULL) efull=$val ;;
+				POWER_SUPPLY_ENERGY_FULL_DESIGN) edesign=$val ;;
+				POWER_SUPPLY_CHARGE_FULL) cfull=$val ;;
+				POWER_SUPPLY_CHARGE_FULL_DESIGN) cdesign=$val ;;
+				POWER_SUPPLY_MANUFACTURER) maker=$val ;;
+				POWER_SUPPLY_MODEL_NAME) model=$val ;;
+				POWER_SUPPLY_TECHNOLOGY) tech=$val ;;
+				POWER_SUPPLY_ONLINE) online=$val ;;
+			esac
+		done <"$tmp/supply"
+		if [ "$kind" = Mains ]; then
+			if [ "$online" = 1 ]; then mains=connected; elif [ -z "$mains" ]; then mains="not connected"; fi
+			continue
+		fi
+		# Skip what is not a battery, and the batteries of a wireless mouse or keyboard.
+		if [ "$kind" != Battery ] || [ "$scope" = Device ]; then continue; fi
+		found=$((found + 1))
+		label=$(words "$maker" "$model")
+		echo "### ${sup##*/}${label:+: $label}"
+		echo
+		echo "- Status: ${status:-not reported}${capacity:+, $capacity% charged}"
+		if [[ $edesign =~ ^[0-9]+$ ]] && [[ $efull =~ ^[0-9]+$ ]]; then
+			full=$efull design=$edesign unit=Wh
+		else
+			full=$cfull design=$cdesign unit=mAh
+		fi
+		if [[ $design =~ ^[1-9][0-9]*$ ]] && [[ $full =~ ^[0-9]+$ ]]; then
+			health=$(((full * 100 + design / 2) / design))
+			wear=$((100 - health))
+			if [ "$wear" -lt 0 ]; then wear=0; fi
+			echo "- Full charge: $(amount "$full" "$unit") of $(amount "$design" "$unit") design, wear $wear%"
+			if [ "$wear" -ge 30 ]; then
+				note "Battery ${sup##*/} is worn: a full charge holds $health% of its design capacity."
+			fi
+		else
+			echo "- Full charge: not reported"
+		fi
+		if [ "$cycles" = 0 ]; then
+			echo "- Cycle count: 0 (many batteries report 0 when they do not count)"
+		else
+			echo "- Cycle count: ${cycles:-not reported}"
+		fi
+		if [ -n "$tech" ]; then echo "- Technology: $tech"; fi
+		echo
+	done
+	if [ "$found" -eq 0 ]; then
+		echo "No battery found (normal for a desktop)."
+	elif [ -n "$mains" ]; then
+		echo "Mains power: $mains."
+	fi
+}
+
+is_wifi() {
+	if [ -e "$SYS/class/net/$1/wireless" ] || [ -e "$SYS/class/net/$1/phy80211" ]; then echo yes; else echo no; fi
+}
+
+link_state() {
+	local dir="$SYS/class/net/$1" oper carrier speed
+	oper=$(value "$dir/operstate")
+	carrier=$(value "$dir/carrier")
+	speed=$(value "$dir/speed")
+	if [ "$oper" = up ]; then
+		if [[ $speed =~ ^[1-9][0-9]*$ ]]; then echo "up, $speed Mb/s"; else echo up; fi
+	elif [ "$carrier" = 0 ]; then
+		echo "${oper:-down}, no link"
+	else
+		echo "${oper:-unknown}"
+	fi
+}
+
+section_network() {
+	local slot code name driver wifi path ifname bus usb seen=" " rows=0
+	local -a ifs
+	say "network adapters"
+	echo "## Network adapters"
+	echo
+	printf 'Interface\tAdapter\tBus\tDriver\tWi-Fi\tLink\n' >"$tmp/net.tsv"
+	if ! pci_list >"$tmp/net-pci"; then
+		echo "lspci did not answer, so PCI adapters without a driver are missing here."
+		echo
+	fi
+	# PCI network controllers (class 02xx), also those without a driver or interface.
+	while IFS=$'\t' read -r slot code name driver; do
+		case $code in 02??) ;; *) continue ;; esac
+		if [ "$driver" = - ]; then driver=none; fi
+		ifs=()
+		for path in "$SYS/bus/pci/devices/$slot"/net/* "$SYS/bus/pci/devices/$slot"/virtio*/net/*; do
+			if [ -e "$path" ]; then ifs+=("${path##*/}"); fi
+		done
+		if [ "${#ifs[@]}" -eq 0 ]; then
+			wifi=no
+			if [ "$code" = 0280 ]; then wifi=yes; fi
+			printf 'none\t%s\tPCI %s\t%s\t%s\t-\n' "$name" "$slot" "$driver" "$wifi" >>"$tmp/net.tsv"
+			if [ "$driver" = none ]; then
+				note "Network adapter $name has no driver, so it cannot be used."
+			else
+				note "Network adapter $name has a driver ($driver) but no network interface; its firmware may be missing."
+			fi
+			rows=$((rows + 1))
+			continue
+		fi
+		for ifname in "${ifs[@]}"; do
+			seen="$seen$ifname "
+			printf '%s\t%s\tPCI %s\t%s\t%s\t%s\n' "$ifname" "$name" "$slot" "$driver" \
+				"$(is_wifi "$ifname")" "$(link_state "$ifname")" >>"$tmp/net.tsv"
+			rows=$((rows + 1))
+		done
+	done <"$tmp/net-pci"
+	# Interfaces on other buses: USB adapters, and any not found above. Virtual interfaces
+	# (lo, bridges, VPNs) have no device and are left out.
+	for path in "$SYS"/class/net/*; do
+		ifname=${path##*/}
+		if [ ! -e "$path/device" ]; then continue; fi
+		case $seen in *" $ifname "*) continue ;; esac
+		bus=$(link_name "$path/device/subsystem")
+		name="-"
+		if [ "$bus" = usb ]; then
+			# The interface's device is a USB interface; its parent is the USB device.
+			usb="$path/device/.."
+			name=$(words "$(value "$usb/manufacturer")" "$(value "$usb/product")")
+			name="${name:-USB device} [$(value "$usb/idVendor"):$(value "$usb/idProduct")]"
+			bus=USB
+		fi
+		driver=$(link_name "$path/device/driver")
+		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$ifname" "$name" "${bus:-unknown}" "${driver:-none}" \
+			"$(is_wifi "$ifname")" "$(link_state "$ifname")" >>"$tmp/net.tsv"
+		rows=$((rows + 1))
+	done
+	if [ "$rows" -eq 0 ]; then
+		echo "No network adapter found."
+		note "No network adapter found."
+	else
+		md_table <"$tmp/net.tsv"
+	fi
+	echo
+	echo "A USB adapter shows here only when it has a driver; lsusb lists every USB device."
+}
+
+section_gpu() {
+	local slot code name driver rows=0
+	say "graphics"
+	echo "## GPU"
+	echo
+	if ! pci_list >"$tmp/gpu-pci"; then
+		echo "lspci did not answer: $(value "$tmp/lspci.err")"
+		return 0
+	fi
+	printf 'Slot\tGPU\tDriver\n' >"$tmp/gpu.tsv"
+	while IFS=$'\t' read -r slot code name driver; do
+		case $code in 03??) ;; *) continue ;; esac
+		if [ "$driver" = - ]; then driver=none; fi
+		printf '%s\t%s\t%s\n' "$slot" "$name" "$driver" >>"$tmp/gpu.tsv"
+		rows=$((rows + 1))
+	done <"$tmp/gpu-pci"
+	if [ "$rows" -eq 0 ]; then
+		echo "No graphics adapter found on PCI."
+	else
+		md_table <"$tmp/gpu.tsv"
+	fi
+}
+
+header() {
+	local id="$SYS/class/dmi/id" machine built
+	machine=$(words "$(value "$id/sys_vendor")" "$(value "$id/product_name")")
+	built=$(sed -n 's/^built: //p' "$INFO" 2>/dev/null) || built=""
+	echo "# Machine inventory${machine:+: $machine}"
+	echo
+	echo "- Made: $(date '+%Y-%m-%d %H:%M %Z') with \`sudo pa-inventory\`"
+	echo "- Live system: pocketagent${built:+ built $built}, kernel $(uname -r)"
+	echo "- Read-only: nothing was mounted, no SMART self-test was started, nothing was written to the machine's disks."
+	echo
+}
+
+attention() {
+	echo "## Attention"
+	echo
+	if [ -s "$tmp/attention" ]; then
+		sed 's/^/- /' "$tmp/attention"
+	else
+		echo "Nothing stood out in what this report checks."
+	fi
+	echo
+}
+
+# Collect the part just started in the background (in a background job, set -e stays on).
+# A part that fails leaves a note and its last error lines instead of ending the report.
+collect() {
+	local title=$1 rc=0
+	wait "$!" || rc=$?
+	cat "$tmp/part.md"
+	if [ "$rc" -ne 0 ]; then
+		echo
+		echo "This part stopped early with an error (exit status $rc). The last lines it printed:"
+		echo
+		tail -n 5 "$tmp/part.err" | sed 's/^/    /'
+		note "The $title part of this report is incomplete: it stopped with an error."
+	fi
+	echo
+}
+
+main() {
+	local user home dir out
+	case ${1:-} in
+		'') ;;
+		-h | --help | help)
+			usage
+			return 0
+			;;
+		*)
+			usage >&2
+			exit 2
+			;;
+	esac
+	[ "$(id -u)" -eq 0 ] || die "run it with sudo: sudo pa-inventory"
+	user=${SUDO_USER:-}
+	if [ -z "$user" ] || [ "$user" = root ]; then
+		if getent passwd agent >/dev/null; then user=agent; else user=root; fi
+	fi
+	home=$(getent passwd "$user" | cut -d: -f6) || home=""
+	[ -n "$home" ] || die "no home directory for user $user"
+	dir="$home/work/reports"
+	out="$dir/$(date +%F)-inventory.md"
+
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	: >"$tmp/attention"
+	exec 3>&2
+
+	{
+		section_machine >"$tmp/part.md" 2>"$tmp/part.err" &
+		collect Machine
+		section_cpu >"$tmp/part.md" 2>"$tmp/part.err" &
+		collect CPU
+		section_memory >"$tmp/part.md" 2>"$tmp/part.err" &
+		collect Memory
+		section_disks >"$tmp/part.md" 2>"$tmp/part.err" &
+		collect Disks
+		section_battery >"$tmp/part.md" 2>"$tmp/part.err" &
+		collect Battery
+		section_network >"$tmp/part.md" 2>"$tmp/part.err" &
+		collect "Network adapters"
+		section_gpu >"$tmp/part.md" 2>"$tmp/part.err" &
+		collect GPU
+		echo "## How this was made"
+		echo
+		echo "From /sys, /proc and these commands, all read-only: \`dmidecode --type 17\`,"
+		echo "\`lsblk --json\`, \`smartctl --json -a DISK\` (at most $SMART_TIMEOUT s per disk), \`lspci -Dvmmnnk\`,"
+		echo "\`mokutil --sb-state\` and \`pa-diskguard status\`. For more SMART detail: \`sudo smartctl -x DISK\`."
+	} >"$tmp/body.md"
+	{
+		header
+		attention
+		cat "$tmp/body.md"
+	} >"$tmp/report.md"
+
+	# Written as the user, so the report and its folder belong to them and not to root.
+	runuser -u "$user" -- mkdir -p "$dir"
+	runuser -u "$user" -- tee "$out" >/dev/null <"$tmp/report.md"
+	say "done"
+	echo "$out"
+}
+
+main "$@"

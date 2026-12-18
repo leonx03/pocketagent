@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# pa-remote-help: let a helper you trust log in to this machine over SSH, with the keys of
+# their GitHub account. Off at every boot; on until you stop it or reboot.
+#
+#   pa-remote-help                    start remote help; when it is on, show it and offer to stop
+#   pa-remote-help start              ask for a GitHub user name, show its keys, start SSH
+#   pa-remote-help stop               remove the helper's keys, stop SSH, end their sessions
+#   pa-remote-help status [--short]   whether remote help is on, and how the helper logs in
+#
+# The helper gets the same power as the person at the keyboard: a shell as agent, with sudo.
+# Only a person at a terminal can start it; an agent's tool calls cannot.
+set -euo pipefail
+
+USER_NAME=agent
+SSH_DIR=/home/$USER_NAME/.ssh
+KEYS=$SSH_DIR/authorized_keys
+SERVICE=ssh.service
+DROPIN=/etc/ssh/sshd_config.d/pocketagent.conf
+TITLE="Remote help over SSH"
+# A GitHub user name: letters, digits and inner hyphens, at most 39 characters.
+GITHUB_NAME='^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$'
+# A line of https://github.com/NAME.keys: a key type and the key, nothing else.
+KEY_LINE='^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]+={0,3}$'
+
+tmp=
+trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
+
+die() { echo "pa-remote-help: $*" >&2; exit 1; }
+usage() { sed -n '2,11s/^# \{0,1\}//p' "$0"; }
+box() { whiptail --title "$TITLE" --msgbox "$1" "${2:-12}" 72; }
+pause() { read -r -p "Press Enter to continue. " _; }
+
+need_terminal() {
+	{ [ -t 0 ] && [ -t 1 ]; } || die "$1 needs a person at a terminal; an agent cannot do it for them"
+}
+
+is_on() { systemctl is-active --quiet "$SERVICE"; }
+
+# The addresses a helper can reach: IPv4 first, then IPv6 without the short-lived ones.
+addresses() {
+	ip -o -4 addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' || true
+	ip -o -6 addr show scope global 2>/dev/null |
+		awk '!/temporary|deprecated|tentative/ { sub(/\/.*/, "", $4); print $4 }' || true
+}
+
+# "ED25519 SHA256:..." for each host key: what the helper's ssh shows at the first login.
+host_keys() {
+	local f
+	for f in /etc/ssh/ssh_host_*_key.pub; do
+		[ -e "$f" ] || continue
+		ssh-keygen -l -f "$f" | awk '{ gsub(/[()]/, "", $NF); print $NF " " $2 }' || true
+	done
+}
+
+# The GitHub user whose keys are in authorized_keys; start writes "github:NAME" as the comment.
+helper() {
+	awk '{ sub(/^github:/, "", $3); print $3; exit }' "$KEYS" 2>/dev/null || true
+}
+
+connect_text() {
+	local addr addrs
+	mapfile -t addrs < <(addresses)
+	echo "The helper logs in with:"
+	if [ "${#addrs[@]}" -eq 0 ]; then
+		echo "  (no network address: connect this machine to a network first)"
+	fi
+	for addr in "${addrs[@]}"; do
+		echo "  ssh $USER_NAME@$addr"
+	done
+	echo
+	echo "At the first login their ssh shows the machine's key, one of:"
+	host_keys | sed 's/^/  /'
+}
+
+status_short() {
+	local addrs who
+	if ! is_on; then
+		echo "off"
+	elif [ ! -s "$KEYS" ]; then
+		echo "SSH is running, but no helper has keys"
+	else
+		mapfile -t addrs < <(addresses)
+		who=$(helper)
+		echo "ON for ${who:-a helper}: ssh $USER_NAME@${addrs[0]:-(no address)}"
+	fi
+}
+
+status() {
+	if [ "${1:-}" = --short ]; then
+		status_short
+		return
+	fi
+	echo "Remote help: $(status_short)"
+	if is_on; then
+		echo
+		connect_text
+	fi
+}
+
+# The server's own reading of its settings must say: keys only, no root ($DROPIN).
+keys_only() {
+	local cfg
+	cfg=$(sudo sshd -G 2>/dev/null) || return 1
+	grep -qx 'authenticationmethods publickey' <<<"$cfg" &&
+		grep -qx 'passwordauthentication no' <<<"$cfg" &&
+		grep -qx 'kbdinteractiveauthentication no' <<<"$cfg" &&
+		grep -qx 'permitrootlogin no' <<<"$cfg"
+}
+
+start() {
+	local name count fingerprints text
+	[ "$(id -un)" = "$USER_NAME" ] || die "run it as $USER_NAME, without sudo"
+	need_terminal "starting remote help"
+	[ -f "$DROPIN" ] || die "$DROPIN is missing; without it the SSH server stays off"
+	if is_on; then
+		box "Remote help is already on: $(status_short)\n\nStop it first, then start it for another helper."
+		return 1
+	fi
+
+	name=$(whiptail --title "$TITLE" --inputbox \
+		"A helper you trust can log in to this machine over SSH, with the SSH keys of their GitHub account.\n\nThe helper's GitHub user name:" \
+		12 72 3>&1 1>&2 2>&3) || return 0
+	name=${name//[[:space:]]/}
+	name=${name#@}
+	[ -n "$name" ] || return 0
+	if ! [[ $name =~ $GITHUB_NAME ]]; then
+		box "\"$name\" is not a GitHub user name."
+		return 1
+	fi
+
+	tmp=$(mktemp -d)
+	if ! curl -fsSL --proto =https --proto-redir =https --max-time 20 --max-filesize 65536 \
+		-o "$tmp/github.keys" "https://github.com/$name.keys" 2>"$tmp/error"; then
+		box "Could not get the SSH keys of GitHub user $name:\n\n$(cat "$tmp/error")\n\nIs the name right, and is this machine online?" 14
+		return 1
+	fi
+	grep -E "$KEY_LINE" "$tmp/github.keys" | sed "s/\$/ github:$name/" >"$tmp/keys" || true
+	count=$(wc -l <"$tmp/keys")
+	if [ "$count" -eq 0 ]; then
+		box "GitHub user $name has no SSH keys this machine can use.\n\nThe helper adds one on GitHub (Settings, SSH and GPG keys); then try again."
+		return 1
+	fi
+	if ! fingerprints=$(ssh-keygen -l -f "$tmp/keys" | awk '{ gsub(/[()]/, "", $NF); print "  " $NF " " $2 }'); then
+		box "The SSH keys of GitHub user $name do not look right; they are not used."
+		return 1
+	fi
+
+	text="GitHub user $name has $count SSH key(s):\n\n$fingerprints\n\n"
+	text+="Say yes only if you know this helper and trust them.\n\n"
+	text+="Whoever holds one of these keys can log in to this machine as you, with sudo: "
+	text+="the same power as you at the keyboard. They can read and change everything you can, "
+	text+="including any disk you make writable and the agents' sign-ins.\n\n"
+	text+="Remote help stays on until you stop it in the menu or reboot.\n\nLet $name in?"
+	whiptail --title "$TITLE" --defaultno --scrolltext --yes-button "Let them in" --no-button "Cancel" \
+		--yesno "$text" 22 76 || return 0
+
+	# The live user has live-config's default password: lock it before SSH listens.
+	sudo passwd -l "$USER_NAME" >/dev/null
+	if ! keys_only; then
+		box "The SSH server is not set to keys only (sshd -G). Remote help stays off."
+		return 1
+	fi
+	# The image has no host keys, so each boot has its own (live-config may have made them).
+	sudo ssh-keygen -A >/dev/null
+	mkdir -p "$SSH_DIR"
+	chmod 700 "$SSH_DIR"
+	install -m 600 "$tmp/keys" "$KEYS"
+	if ! sudo systemctl start "$SERVICE"; then
+		rm -f "$KEYS"
+		box "The SSH server did not start. Remote help stays off.\n\nSee: journalctl -u $SERVICE"
+		return 1
+	fi
+
+	clear
+	echo "Remote help is ON for GitHub user $name."
+	echo
+	connect_text
+	echo
+	echo "To stop it: Remote help over SSH in the menu. A reboot stops it too."
+	echo
+	pause
+}
+
+stop() {
+	# The keys first, so nobody new gets in. Open sessions outlive the server
+	# (ssh.service has KillMode=process), so end them too.
+	rm -f "$KEYS"
+	sudo systemctl stop "$SERVICE"
+	sudo pkill -x 'sshd|sshd-session|sshd-auth' || true
+}
+
+# The menu item: start remote help, or show it and offer to stop it.
+manage() {
+	local text
+	need_terminal "remote help"
+	if ! is_on; then
+		start
+		return
+	fi
+	text="Remote help: $(status_short)\n\n$(connect_text)\n\n"
+	text+="Stop remote help? That also ends the helper's open sessions."
+	if whiptail --title "$TITLE" --scrolltext --yes-button "Stop it" --no-button "Keep it on" \
+		--yesno "$text" 22 76; then
+		stop
+		box "Remote help is off. The helper's keys are gone and their sessions ended." 8
+	fi
+}
+
+case ${1:-} in
+	'') manage ;;
+	start) start ;;
+	stop)
+		stop
+		echo "Remote help is off."
+		;;
+	status) status "${2:-}" ;;
+	-h | --help | help) usage ;;
+	*)
+		usage >&2
+		exit 2
+		;;
+esac

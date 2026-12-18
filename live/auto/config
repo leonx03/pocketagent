@@ -1,0 +1,37 @@
+#!/bin/sh
+# live-build configuration for the pocketagent image; `lb config` runs this.
+# Why Debian live-build: docs/decisions/0001-debian-live-build.md.
+set -e
+
+# Boot options for both entries of the boot menu, the normal and the fail-safe one.
+# user-default-groups is live-config's default list without powerdev, scanner,
+# bluetooth and debian-tor: they do not exist on this image, and adduser warned
+# about each at every boot. Sudo does not come from a group (live-config writes
+# /etc/sudoers.d/live), netdev stays for NetworkManager, disks go through sudo.
+live="boot=live components username=agent hostname=pocketagent locales=en_US.UTF-8 keyboard-layouts=us user-default-groups=audio,cdrom,dip,floppy,video,plugdev,netdev"
+
+# Secure Boot: --uefi-secure-boot enable makes the build fail rather than
+# quietly ship an image without Debian's signed shim, grub and kernel.
+# Firmware: every firmware package from non-free-firmware goes in, so Wi-Fi
+# and GPUs on a borrowed machine work without a hunt.
+# apt-recommends is off to keep the image small; package-lists name what the
+# live system needs explicitly.
+# Boot menu: config/bootloaders/ replaces some of live-build's templates (the
+# entries, a 5-second timeout, the splash). The fail-safe entry keeps Debian's
+# fail-safe options after ours.
+lb config noauto \
+	--distribution trixie \
+	--architectures amd64 \
+	--archive-areas "main contrib non-free-firmware" \
+	--binary-images iso-hybrid \
+	--uefi-secure-boot enable \
+	--debian-installer none \
+	--apt-recommends false \
+	--firmware-chroot true \
+	--firmware-binary false \
+	--iso-application "pocketagent" \
+	--iso-volume "POCKETAGENT" \
+	--iso-publisher "pocketagent; https://github.com/leonx03/pocketagent" \
+	--bootappend-live "$live quiet" \
+	--bootappend-live-failsafe "$live memtest noapic noapm nodma nomce nosmp nosplash vga=788" \
+	"${@}"

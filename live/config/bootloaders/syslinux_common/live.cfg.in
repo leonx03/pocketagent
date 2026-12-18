@@ -1,0 +1,14 @@
+# pocketagent boot menu entries for BIOS (isolinux). Replaces live-build's
+# syslinux_common/live.cfg.in; live-build fills in the @...@ values.
+label live-@FLAVOUR@
+	menu label ^pocketagent
+	menu default
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE@
+
+label live-@FLAVOUR@-failsafe
+	menu label pocketagent (^fail-safe mode)
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE_FAILSAFE@

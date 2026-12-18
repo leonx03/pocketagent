@@ -1,0 +1,15 @@
+[Unit]
+Description=pocketagent disk guard: the machine's disks start read-only
+Documentation=https://github.com/leonx03/pocketagent/blob/main/docs/architecture.md
+DefaultDependencies=no
+After=systemd-udev-trigger.service
+Before=local-fs-pre.target
+Wants=local-fs-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/pa-diskguard protect-all
+
+[Install]
+WantedBy=sysinit.target

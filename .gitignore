@@ -1,0 +1,11 @@
+# Build output
+/out/
+/build/
+*.iso
+*.iso.sha256
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

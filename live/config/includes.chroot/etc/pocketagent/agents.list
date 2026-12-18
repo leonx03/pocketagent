@@ -1,0 +1,7 @@
+# The agent CLIs on the stick, one per line: command|npm package|label in the menu
+# The build installs each package globally and fails if the command is missing afterwards.
+# Add an agent: add a line, then check the rules file reaches it (docs/architecture.md, "Rules").
+claude|@anthropic-ai/claude-code|Claude Code (Anthropic)
+codex|@openai/codex|Codex CLI (OpenAI)
+gemini|@google/gemini-cli|Gemini CLI (Google)
+opencode|opencode-ai|opencode (any provider)

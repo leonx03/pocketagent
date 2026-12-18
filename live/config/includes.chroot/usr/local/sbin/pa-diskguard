@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# pa-diskguard: every disk of this machine starts read-only; only a person at
+# the keyboard can make one writable, and only until the next reboot.
+#
+#   pa-diskguard status [--short]   list the disks and whether they are read-only
+#   pa-diskguard allow DISK         make DISK writable; asks the person at the terminal
+#   pa-diskguard protect DISK       make DISK read-only again
+#   pa-diskguard protect-all        read-only for every disk but the stick (runs at boot)
+#   pa-diskguard udev DEVNAME       the same for one device that just appeared (udev rule)
+#
+# This is a guardrail against mistakes, not a sandbox: root can undo it with
+# blockdev --setrw. The agent's rules forbid that (/etc/pocketagent/AGENTS.md).
+set -euo pipefail
+
+STATE=/run/pocketagent
+ALLOW="$STATE/diskguard.allow"
+LOG="$STATE/diskguard.log"
+
+die() { echo "pa-diskguard: $*" >&2; exit 1; }
+log() {
+	mkdir -p "$STATE"
+	printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG"
+	logger -t pa-diskguard -- "$*" 2>/dev/null || true
+}
+usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
+
+# The disk the live system booted from, e.g. /dev/sdb; empty if unknown (toram, VM CD-ROM).
+live_disk() {
+	local src parent
+	src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null) || return 0
+	[ -b "$src" ] || return 0
+	parent=$(lsblk -dno PKNAME "$src" 2>/dev/null || true)
+	if [ -n "$parent" ]; then echo "/dev/$parent"; else echo "$src"; fi
+}
+
+# The whole disk a device belongs to: /dev/sda1 -> /dev/sda, /dev/sda -> /dev/sda.
+disk_of() {
+	local parent
+	parent=$(lsblk -dno PKNAME "$1" 2>/dev/null || true)
+	if [ -n "$parent" ]; then echo "/dev/$parent"; else echo "$1"; fi
+}
+
+is_allowed() { [ -f "$ALLOW" ] && grep -qxF "$1" "$ALLOW"; }
+
+# Make one disk or partition read-only, unless it is on the stick or its disk was allowed.
+guard() {
+	local dev=$1 type disk live
+	case $dev in /dev/loop* | /dev/zram* | /dev/ram* | /dev/sr*) return 0 ;; esac
+	type=$(lsblk -dno TYPE "$dev" 2>/dev/null || true)
+	[ "$type" = disk ] || [ "$type" = part ] || return 0
+	disk=$(disk_of "$dev")
+	live=$(live_disk)
+	if [ -n "$live" ] && [ "$disk" = "$live" ]; then return 0; fi
+	if is_allowed "$disk"; then return 0; fi
+	if [ "$(blockdev --getro "$dev")" != 1 ]; then
+		blockdev --setro "$dev"
+		log "read-only: $dev"
+	fi
+}
+
+protect_all() {
+	lsblk -lnpo NAME,TYPE | while read -r name type; do
+		if [ "$type" = disk ] || [ "$type" = part ]; then guard "$name"; fi
+	done
+}
+
+# Every device on a disk, the disk first: /dev/sda /dev/sda1 /dev/sda2 ...
+tree() { lsblk -lnpo NAME "$1"; }
+
+need_root() { [ "$(id -u)" -eq 0 ] || die "run it with sudo"; }
+
+need_whole_disk() {
+	[ -b "$1" ] || die "$1 is not a block device"
+	[ "$(lsblk -dno TYPE "$1")" = disk ] || die "give a whole disk, such as /dev/sda or /dev/nvme0n1"
+}
+
+allow() {
+	local disk=$1 answer
+	need_root
+	if ! { [ -t 0 ] && [ -t 1 ]; }; then
+		die "allow needs a person at a terminal; an agent cannot run it for you"
+	fi
+	need_whole_disk "$disk"
+	[ "$disk" != "$(live_disk)" ] || die "$disk is the pocketagent stick; it is not guarded"
+	echo
+	lsblk -o NAME,SIZE,FSTYPE,LABEL,MODEL,SERIAL,MOUNTPOINTS "$disk"
+	echo
+	echo "This makes $disk writable until the next reboot."
+	echo "Anything that writes to it can change or destroy what is on it."
+	read -r -p "Type $disk to confirm: " answer
+	[ "$answer" = "$disk" ] || die "not confirmed; $disk stays read-only"
+	mkdir -p "$STATE"
+	echo "$disk" >>"$ALLOW"
+	tree "$disk" | while read -r dev; do blockdev --setrw "$dev"; done
+	log "writable, allowed at $(tty): $disk"
+	echo "$disk is writable. 'sudo pa-diskguard protect $disk' makes it read-only again."
+}
+
+protect() {
+	local disk=$1
+	need_root
+	need_whole_disk "$disk"
+	if [ -f "$ALLOW" ]; then
+		grep -vxF "$disk" "$ALLOW" >"$ALLOW.new" || true
+		mv "$ALLOW.new" "$ALLOW"
+	fi
+	tree "$disk" | while read -r dev; do blockdev --setro "$dev"; done
+	log "read-only again: $disk"
+	echo "$disk is read-only."
+}
+
+status() {
+	local live ro=0 rw=0 name type flag size model note
+	live=$(live_disk)
+	if [ "${1:-}" = --short ]; then
+		while read -r name type flag; do
+			[ "$type" = disk ] || continue
+			case $name in /dev/zram* | /dev/ram*) continue ;; esac
+			[ "$name" = "$live" ] && continue
+			if [ "$flag" = 1 ]; then ro=$((ro + 1)); else rw=$((rw + 1)); fi
+		done < <(lsblk -dnpo NAME,TYPE,RO)
+		echo "$ro read-only, $rw writable"
+		return
+	fi
+	printf '%-16s %-10s %-8s %s\n' DISK STATE SIZE MODEL
+	while read -r name type flag size model; do
+		[ "$type" = disk ] || continue
+		case $name in /dev/zram* | /dev/ram*) continue ;; esac
+		if [ "$name" = "$live" ]; then
+			note="the stick"
+		elif [ "$flag" = 1 ]; then
+			note="read-only"
+		else
+			note="WRITABLE"
+		fi
+		printf '%-16s %-10s %-8s %s\n' "$name" "$note" "$size" "${model:-}"
+	done < <(lsblk -dnpo NAME,TYPE,RO,SIZE,MODEL)
+	echo
+	echo "Make a disk writable (a person at a terminal, not the agent): sudo pa-diskguard allow /dev/DISK"
+}
+
+case ${1:-} in
+	status) status "${2:-}" ;;
+	allow) allow "${2:?usage: pa-diskguard allow DISK}" ;;
+	protect) protect "${2:?usage: pa-diskguard protect DISK}" ;;
+	protect-all) need_root; protect_all ;;
+	udev) need_root; guard "${2:?usage: pa-diskguard udev DEVNAME}" ;;
+	-h | --help | help | '') usage ;;
+	*) usage >&2; exit 2 ;;
+esac

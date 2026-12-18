@@ -1,0 +1,23 @@
+#!/bin/sh
+# Install a pinned Node.js LTS from nodejs.org into /usr/local.
+# Debian 13 ships Node 20; Claude Code needs 22 or newer. The checksum is pinned
+# here, so a changed download fails the build instead of landing on the stick.
+# To update: pick a version from https://nodejs.org/dist/index.json and copy the
+# linux-x64.tar.xz line from its SHASUMS256.txt.
+set -eu
+
+NODE_VERSION=24.23.0
+NODE_SHA256=2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369
+
+name="node-v${NODE_VERSION}-linux-x64"
+tmp=$(mktemp -d)
+curl -fsSLo "$tmp/$name.tar.xz" "https://nodejs.org/dist/v${NODE_VERSION}/$name.tar.xz"
+echo "${NODE_SHA256}  $tmp/$name.tar.xz" | sha256sum -c -
+tar -xJf "$tmp/$name.tar.xz" -C "$tmp"
+
+cp -a "$tmp/$name/bin" "$tmp/$name/include" "$tmp/$name/lib" "$tmp/$name/share" /usr/local/
+mkdir -p /usr/local/share/doc/nodejs
+cp "$tmp/$name/LICENSE" /usr/local/share/doc/nodejs/LICENSE
+rm -rf "$tmp"
+
+echo "pocketagent: node $(/usr/local/bin/node --version), npm $(/usr/local/bin/npm --version)"

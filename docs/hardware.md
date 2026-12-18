@@ -1,0 +1,70 @@
+# Hardware tests
+
+pocketagent on real machines: does the image boot with Secure Boot on, without changing a
+firmware setting, and does the hardware work? The first entry is MVP work package 2.
+
+## Before you boot a Windows machine
+
+- **BitLocker or Device encryption on?** Make sure you can get the recovery key; for a
+  Microsoft account it is at <https://account.microsoft.com/devices/recoverykey>. Booting the
+  stick through the one-time boot menu changes nothing Windows measures, but changing a
+  firmware setting (Secure Boot, boot order) can make Windows ask for the key at its next
+  start.
+- **Use Restart, not Shut down**, and press the boot-menu key as the screen goes dark: with
+  Fast Startup on, a shutdown is a hibernation and some machines then skip the boot menu.
+- Change no firmware setting. If the stick only boots after a change, that is a finding:
+  write down which one.
+
+## Checklist
+
+Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Windows) or
+`dd` (Linux), then:
+
+1. **Boot menu**: the stick is listed. Pick its UEFI entry. The key differs per brand:
+   Samsung F10, Lenovo F12 (or Fn+F12), Dell F12, HP F9, ASUS F8 or Esc. On Windows, Settings
+   → System → Recovery → Advanced startup → "Use a device" works without the key.
+   The stick's own boot menu then says pocketagent and starts it after 5 seconds.
+2. **Secure Boot**: the pocketagent menu says Secure Boot is on. In a shell (Alt+F2):
+   `mokutil --sb-state`.
+3. **Start menu** appears on its own after boot. Note how long it took from the boot menu.
+4. **Network**: a cable connects on its own; for Wi-Fi pick Network in the menu. Then
+   `ping -c 3 deb.debian.org`.
+5. **Disk guard**: `pa-diskguard status` shows every internal disk read-only and the stick
+   not; `cat /sys/block/nvme0n1/ro` prints `1`. Do not try a real write on your own
+   machine: the CI boot test does that on a spare disk.
+6. **An agent starts**: pick Claude Code; it shows its sign-in. Finishing the sign-in is
+   optional for this test.
+7. **Build**: `pocketagent status` prints the image version and agent versions. A photo of
+   the screen is enough.
+8. **The machine**, for the table below:
+   `cat /sys/class/dmi/id/{sys_vendor,product_name,bios_version}` and `lspci -nn | grep -i net`.
+9. Anything odd: error messages during boot, a black screen, no keyboard, slow menu.
+
+A Windows partition with BitLocker shows up encrypted on the stick. That is expected; do not
+type the recovery key on the stick for this test.
+
+## Testing from another computer over SSH
+
+Typing the checks on the test machine is slow. Let yourself in over SSH instead, once the
+network is up:
+
+1. In the menu on the stick, pick **Remote help over SSH**.
+2. Type your GitHub user name. The menu shows how many keys GitHub has for you and their
+   fingerprints; compare them with `ssh-keygen -lf ~/.ssh/id_ed25519.pub` on your own
+   computer. Say yes.
+3. The menu shows the machine's addresses and its host key fingerprints. From your own
+   computer: `ssh agent@ADDRESS`. At the first login, check that the key ssh shows is on
+   that list.
+
+The menu locks the live user's password first (live-config sets a default one), and the SSH
+server takes keys only, for the user `agent` only. To end the session, pick the item again
+and stop it: that removes your keys and ends open sessions. A reboot ends it too.
+
+If you cannot reach the address, check that no VPN on your computer routes the same
+network range elsewhere (Tailscale with a subnet route for `192.168.1.0/24`, for example).
+
+## Results
+
+| Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MSI PRO B860-P desktop (MS-7E41), the owner's "Samsung": Intel Core Ultra 5 250KF Plus, AMD Radeon RX 9060 XT, 32 GB, Kingston SNV3S1000G 1 TB and Crucial CT2000P310SSD8 2 TB NVMe | AMI BIOS 1.A80 (2025-12-23), UEFI. Secure Boot was disabled; the owner turned it on for the test (no other change). Keys already enrolled: MSI's, Microsoft UEFI CA 2011 and 2023 | None; wired: Realtek RTL8126 5GbE | 0.1.0-dev.6, CI run 47548945592 | **Yes** (2026-12-06): the menu says Secure Boot on. Booted from the boot menu (F11), UEFI entry of the stick | No Wi-Fi card. **Ethernet works**: DHCP on its own, online, `ping deb.debian.org` 5 ms | **Works**: both NVMe read-only, the stick not. The menu showed "unknown": sbin missing from PATH, fixed in 967e0a8 | The menu said "Network: offline" right after boot, while the cable worked without any setup: the menu drew its status before NetworkManager had finished. Fixed after dev.6. Boot 41 s: firmware 16 s, GRUB 14.5 s (Debian's menu waits for Enter, no timeout), kernel 5 s, userspace 5.6 s. All four agents installed; Claude Code 2.1.337 starts and reaches its sign-in, a long URL to open on another device (input for the QR sign-in). Harmless log noise: ACPI BIOS errors (firmware bugs); adduser says groups powerdev, scanner, bluetooth, debian-tor do not exist (live-config's default groups); amdgpu "securedisplay ta ucode is not available". Checked over SSH, see above. |

@@ -1,0 +1,96 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    # A tag v<VERSION> builds that version and drafts a release (the release job below).
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Lint scripts
+        run: bash scripts/lint.sh
+
+  iso:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # live-build mounts proc/sys in its chroot and builds a loop image: it needs a privileged container.
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build tools
+        run: bash scripts/install-build-deps.sh
+      - name: Build the ISO
+        env:
+          # Tags build the version in VERSION as is; everything else gets the run number appended.
+          POCKETAGENT_VERSION_SUFFIX: ${{ github.ref_type != 'tag' && format('.{0}', github.run_number) || '' }}
+        run: bash scripts/build.sh
+      - name: Check the ISO
+        run: bash scripts/check-iso.sh out/pocketagent-*-amd64.iso
+      - name: Upload the ISO
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pocketagent-iso
+          path: |
+            out/*.iso
+            out/*.sha256
+            out/build.log
+          if-no-files-found: warn
+          compression-level: 0
+          retention-days: 14
+
+  release:
+    # Only for tags. It makes a draft: a person reads it and publishes it on GitHub.
+    if: github.ref_type == 'tag'
+    needs: iso
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: pocketagent-iso
+          path: out
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(cat VERSION)
+          if [ "$TAG" != "v$version" ]; then
+            echo "The tag $TAG does not match VERSION ($version)." >&2
+            exit 1
+          fi
+          notes="docs/releases/$version.md"
+          if [ ! -f "$notes" ]; then
+            echo "No release notes: $notes is missing." >&2
+            exit 1
+          fi
+          # Everything before 1.0 is marked as a pre-release.
+          case $version in
+            0.*) pre=--prerelease ;;
+            *) pre= ;;
+          esac
+          iso="out/pocketagent-$version-amd64.iso"
+          gh release create "$TAG" --draft $pre --verify-tag \
+            --title "pocketagent $version" --notes-file "$notes" \
+            "$iso" "$iso.sha256"

@@ -1,0 +1,3 @@
+# pocketagent: every disk or partition that appears starts read-only.
+# pa-diskguard skips the stick itself and disks the owner allowed.
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk|partition", RUN+="/usr/local/sbin/pa-diskguard udev $env{DEVNAME}"

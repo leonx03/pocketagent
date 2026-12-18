@@ -1,0 +1,28 @@
+#!/bin/sh
+# Install the agent CLIs listed in /etc/pocketagent/agents.list and record their
+# versions in /etc/pocketagent/build-info. Versions are the latest at build time.
+set -eu
+
+LIST=/etc/pocketagent/agents.list
+INFO=/etc/pocketagent/build-info
+[ -f "$LIST" ] || { echo "pocketagent: $LIST is missing" >&2; exit 1; }
+
+export PATH="/usr/local/bin:$PATH"
+export npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
+
+{
+	echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+	echo "node: $(node --version)"
+} >"$INFO"
+
+grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$LIST" | while IFS='|' read -r cmd pkg label; do
+	echo "pocketagent: installing $label ($pkg)"
+	npm install --global "$pkg"
+	command -v "$cmd" >/dev/null || { echo "pocketagent: $pkg did not install a '$cmd' command" >&2; exit 1; }
+	version=$(node -p "require('/usr/local/lib/node_modules/$pkg/package.json').version")
+	echo "$cmd: $pkg@$version" >>"$INFO"
+done
+
+npm cache clean --force
+rm -rf /root/.npm
+cat "$INFO"

@@ -1,0 +1,4 @@
+#!/bin/sh
+# `lb build` runs this. Logging is done by scripts/build.sh.
+set -e
+lb build noauto "${@}"
