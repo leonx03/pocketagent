@@ -1,4 +1,4 @@
-# 0004: Hardware workshop tests stay read-only and stop themselves
+# 0006: Hardware workshop tests stay read-only and stop themselves
 
 - Status: proposed
 - Date: 2026-12-18
