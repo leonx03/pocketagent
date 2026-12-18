@@ -24,6 +24,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y shellcheck
       - name: Lint scripts
         run: bash scripts/lint.sh
+      - name: Check the model catalog against Hugging Face
+        # setup/models.list (decision 0008): sizes, checksums and licenses; metadata only.
+        run: bash scripts/check-models.sh
 
   setup:
     # pocketagent-setup (setup/, Go): tests, then the binaries the ISO and its
