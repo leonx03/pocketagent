@@ -1,6 +1,6 @@
 # 0007: Installers on the stick: where they come from, how they are checked, how they start
 
-- Status: proposed (2026-12-18)
+- Status: accepted (2026-12-18, the owner chose the advised options: Omarchy stays in the default set, marked "needs Secure Boot off"; Windows in the language he picks on Microsoft's page; Debian netinst by default)
 - Date: 2026-12-18
 
 ## Context
