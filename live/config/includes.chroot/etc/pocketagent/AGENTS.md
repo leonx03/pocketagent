@@ -76,6 +76,21 @@ errors), **stop writing to it entirely** and say so. Copying data off it comes f
 - No lasting changes to the installed system beyond the task. Name any setting you would
   change and let the person decide.
 
+## Hardware workshop
+
+When the task is about the hardware (slow, crashes, hot, worth repairing), use
+`sudo pa-workshop` rather than your own tests:
+
+- `sudo pa-workshop health`: a verdict per part (good, watch, replace) with the reason.
+- `sudo pa-workshop specs`: links and memory; with `--expect FILE` also against the maker's
+  spec sheet. You may look the sheet up online and write that file; show the person the source.
+- `sudo pa-workshop stress cpu|memory|gpu|disk DISK`: each stops at a time and a temperature
+  limit. Tell the person before you start one: the machine gets loud and hot, and the
+  graphics test takes over the screen. Disk tests only read.
+
+Never run a write test on a disk of the machine (`badblocks -w` or `-n`, `fio` without
+`--readonly`), and do not test a disk SMART calls failing: copy its data off first.
+
 ## Reports
 
 End every task with a short report in `~/work/reports/YYYY-MM-DD-<topic>.md`: the machine

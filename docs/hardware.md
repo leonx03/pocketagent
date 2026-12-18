@@ -63,6 +63,46 @@ and stop it: that removes your keys and ends open sessions. A reboot ends it too
 If you cannot reach the address, check that no VPN on your computer routes the same
 network range elsewhere (Tailscale with a subnet route for `192.168.1.0/24`, for example).
 
+## Debloat an installed Windows
+
+For `debloat/pocketagent-debloat.ps1` ([decision 0004](decisions/0004-debloat-inside-windows.md)).
+First in a Windows 11 VM (Hyper-V or VirtualBox, a fresh install from Microsoft's ISO), then
+on a real PC. Take a VM checkpoint first, so you can run it again from scratch.
+
+1. In Windows, open the `POCKETAGENT` drive, folder `debloat`, double-click
+   `Start-Debloat.cmd`. UAC asks; say yes. (In a VM without the stick: copy the folder.)
+2. The list shows only what is still to do. `i 1` shows what item 1 changes. Switch a few
+   items, type `go`, check the plan, type `yes`.
+3. A restore point is made: `rstrui.exe` lists "pocketagent debloat".
+4. Every item ends as `ok`. Sign out and in: Start shows no recommendations, the removed
+   apps are gone from Start, Widgets is gone from the taskbar.
+5. Run it again: "Nothing to do" for what you applied; only what you left off is offered.
+6. The Store still opens and installs an app; `winget --version` works.
+7. `C:\ProgramData\pocketagent\debloat` has a `.log` and a `.json`.
+8. Restore the restore point: the registry items come back, removed apps do not (expected).
+
+Note the Windows edition and version (`winver`) in the table below.
+
+## The hardware workshop
+
+On a machine where the stick boots (package F, `pa-workshop`). Each step writes a report
+to `~/work/reports/`; keep them with the results.
+
+1. **Health check**: `sudo pa-workshop health` with the network up. Is every disk listed
+   (not the stick), are there temperatures, and does "Firmware updates" show an answer from
+   fwupd? On a Windows machine: is "Windows event log" read? Then `--offline` once.
+2. **Specs**: `sudo pa-workshop specs`. Do the PCIe and memory tables match the machine?
+   Then write the spec sheet's values to a file and run `--expect FILE`.
+3. **CPU**: `sudo pa-workshop stress cpu --minutes 5`. Does it find the CPU's sensor? Does
+   Ctrl+C stop it and still write a report?
+4. **Memory**: `sudo pa-workshop stress memory --minutes 10`.
+5. **Graphics card**: `sudo pa-workshop stress gpu --minutes 3`, from the menu's shell on the
+   first console. Does the screen show the test and come back after it? On a machine with
+   two GPUs, also `--gpu SLOT` with the slot from `lspci -D`. Untested so far, NVIDIA
+   (NVK) most of all.
+6. **Disk**: `sudo pa-workshop stress disk /dev/nvme0n1 --surface --minutes 5`. Does it find
+   the disk's temperature? Afterwards `pa-diskguard status` still shows it read-only.
+
 ## Results
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |

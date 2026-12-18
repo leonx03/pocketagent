@@ -18,11 +18,14 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/bin/pa-remote-help   remote help over SSH
     usr/local/bin/pa-vpn           Mullvad and Tailscale, on or off from the menu
     usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up, save
+    usr/local/bin/pa-layout        prepare the stick's free space (decision 0003)
     etc/systemd/system/pocketagent-vault-*   save reports and sign-ins to the vault
-setup/                      pocketagent-setup (Go): the vault, sign-in files, reports
+setup/                      pocketagent-setup (Go): the vault, sign-in files, reports, the stick layout
 stick/                      files for the POCKETAGENT partition: POCKETAGENT.txt, the setup skill
+debloat/                    the Windows debloat script, also on the POCKETAGENT partition
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
-                            install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh)
+                            install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh),
+                            test-layout.sh (the stick layout on a loop device, as root)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -163,6 +166,76 @@ It only reads: `/sys`, `/proc`, `dmidecode`, `lsblk --json`, `smartctl --json -a
   still written.
 - The JSON from `lsblk` and `smartctl` is read by a short Python program inside the script;
   the rest is bash and awk.
+
+## Hardware workshop
+
+`sudo pa-workshop` (`/usr/local/sbin/pa-workshop`, with its logic in
+`/usr/local/lib/pocketagent/workshop.py`) judges the hardware. It needs no agent, and each
+command writes a Markdown report to `~/work/reports/`, owned by the user `agent`.
+
+| Command | Report | What it does |
+| --- | --- | --- |
+| `health [--offline]` | `YYYY-MM-DD-health.md` | a verdict per part: good, watch or replace, with the reason |
+| `specs [--expect FILE]` | `YYYY-MM-DD-specs.md` | PCIe and SATA links, memory layout, and the machine next to its spec sheet |
+| `stress cpu` | `YYYY-MM-DD-HHMM-stress-cpu.md` | `stress-ng --cpu 0 --cpu-method all --verify`, 10 min |
+| `stress memory` | `...-stress-memory.md` | `memtester` on 85% of the free memory less 512 MB, 30 min |
+| `stress gpu` | `...-stress-gpu.md` | `vkmark` on the console through KMS (Vulkan, Mesa), 10 min |
+| `stress disk DISK [--surface]` | `...-stress-disk-NAME.md` | `fio --readonly` read speed; `--surface` reads every block with `badblocks`, 60 min |
+
+Stress reports carry the time, so a test before and after cleaning a fan can be compared.
+
+**Health check.** The parts and where their verdict comes from:
+
+- Disks: SMART and the NVMe health log (`smartctl --json -a`, 20 s per disk, never the
+  stick), and disk I/O errors in the kernel log. Replace: SMART failed, pending or
+  uncorrectable sectors, 100 or more reallocated sectors, an NVMe critical warning for
+  spare, reliability or read-only, endurance used up, or no answer in time. Watch: a few
+  reallocated sectors, media errors, CRC errors (the cable), entries in the disk's own
+  error log, 80% of the endurance used, hot at rest.
+- Memory: ECC errors from EDAC (`/sys/devices/system/edac`) and machine checks in the
+  kernel log. Without ECC there is nothing to read: the verdict says so and points at the
+  memory stress test.
+- Cooling: every hwmon temperature at rest, against its own limit, and the CPU against
+  65 C (watch) and 80 C (replace: the cooler does not work). Fans are listed, not judged.
+- Battery: watch from 20% wear, replace from 40%.
+- Firmware: `fwupdmgr refresh` and `fwupdmgr get-updates --json` list updates from LVFS.
+  Nothing is installed; `fwupd-refresh.timer` is off. Needs the network; `--offline` skips it.
+- Kernel log since boot: memory, PCIe, disk, graphics and overheating errors.
+- Windows' System event log, last 30 days: disk, NTFS, storage controller resets, WHEA
+  hardware errors, unexpected shutdowns, blue screens and graphics driver resets, read
+  with python3-evtx. Only from an NTFS partition that the disk guard keeps read-only,
+  mounted with `mount -t ntfs3 -o ro` under `/run/pocketagent/` and unmounted after; the
+  stick, BitLocker volumes and disks that did not answer SMART are skipped.
+
+**Stress tests.** Each runs under a watchdog in `workshop.py` that samples the temperature
+once a second and stops the load (SIGTERM to its process group, then SIGKILL) at the time
+limit, at the temperature limit, or on Ctrl+C. The report says which. Defaults: CPU,
+memory and graphics card 90 C; disks 60 C for a hard disk and 75 C otherwise; change
+them with `--max-temp`, the time with `--minutes`. Without a temperature sensor for the
+part the test does not start, unless `--allow-no-sensor` is given. The CPU test also logs
+the clock speed and Intel's thermal throttle counters; the graphics test reads the kernel
+log for GPU hangs and the PCIe link under load.
+
+**Disks stay read-only.** `fio` always runs with `--readonly`, which opens the disk
+read-only; `badblocks` runs in its default read-only mode, never `-w` or `-n`. The surface
+scan reads in pieces of 1 GiB, so the limits work, and a piece that takes more than five
+minutes means the disk stalls: the test stops. A disk SMART already judges "replace" is not
+tested at all, because a long read can finish it off; copy its data off first. The stick
+cannot be tested. `scripts/test-workshop.py` checks these rules in the source.
+
+**Spec comparison.** Without a spec sheet it reports what needs none: a PCIe device on
+fewer lanes or a lower generation than both it and its slot can do (a graphics card slows
+its link at rest, so for those only the width counts), a SATA disk below its top link
+speed, one memory module where there are more slots (single channel), modules of
+different sizes, and memory Linux cannot see. With `--expect FILE`, a file of
+`key: value` lines from the maker's spec sheet (cpu, memory_gb, memory_type, memory_speed,
+memory_modules, gpu, wifi, disk; the report shows a template), every line is compared. An
+agent can look the sheet up and write that file; the tool itself needs no network.
+
+**Split.** The bash part collects what needs root and a time limit (the same `run` as
+`pa-inventory`); the Python part reads that and `/sys`, judges, and runs the stress
+tests. The Python part takes `PA_SYS` and `PA_PROC`, so `scripts/test-workshop.py` (run by
+`scripts/lint.sh`) tests every verdict against a fake `/sys` without hardware.
 
 ## Remote help
 
@@ -330,11 +403,85 @@ prompt reads from the terminal without echo.
 partition (MVP work package 2), and the menu item on the stick that starts an agent with
 the setup skill.
 
-## The stick (planned)
+## Debloat an installed Windows
 
-| Partition | Purpose |
+Design and reasons: [decision 0004](decisions/0004-debloat-inside-windows.md).
+
+`debloat/` goes on the `POCKETAGENT` partition as is (`build.sh`; `check-iso.sh` checks it):
+`pocketagent-debloat.ps1`, `Start-Debloat.cmd` (double-click; starts the script in Windows
+PowerShell with `-ExecutionPolicy Bypass` for this run only) and `README.txt`. It runs inside
+Windows, never from the stick's Linux.
+
+1. It restarts itself elevated (UAC) in Windows PowerShell 5.1 when needed.
+2. It checks every item of its list against the PC: `todo`, `done` or `absent` (an app that
+   is not installed, a service that does not exist). Only `todo` items are offered, so a
+   second run offers nothing that is done.
+3. The person switches items by number; `i N` shows every package, registry value and
+   service the item changes, with its value now. Then the plan, and "yes".
+4. A restore point: System Protection on for the system drive (the Windows default), the
+   24-hour limit on restore points lifted for this one call and put back, and a check that a
+   new one exists. No restore point, no changes. `-NoRestorePoint` skips it for a test VM or a
+   Windows Server; the plan says so.
+5. Each item is applied, each change recorded with its value before and after, a failure
+   recorded without stopping the rest. Then every item is checked again.
+6. The log: a transcript and a JSON with every change, in `%ProgramData%\pocketagent\debloat`.
+   Nothing is copied to the stick.
+
+The list (`Get-DebloatCatalog` in the script; `-List` prints it with the state on a PC):
+
+| Group | Items |
 | --- | --- |
-| pocketagent | the ISO image, written as is (read-only) |
-| POCKETAGENT (FAT32) | readable from Windows and macOS: the vault, its setup tool and the encrypted reports (**built**, see "The vault"); later settings, Wi-Fi |
-| persistence (ext4, optionally LUKS) | `~/work` and sign-ins across boots (live-boot persistence) |
-| (optional) installer | a Windows or Linux installer |
+| Apps | Preinstalled Microsoft apps (Clipchamp, News, Weather, Solitaire, Tips, the Microsoft 365 hub, Teams personal, Copilot, ...) and promoted apps of other companies (Spotify, Disney+, TikTok, ...). Removed for every user and from the provisioned image. Media Player, Outlook, To Do, Phone Link, Xbox, Get Help and WhatsApp are off by default. |
+| Ads | Suggestions and recommendations in Start and Settings, silent app installs, lock screen tips, the "finish setting up" screens, File Explorer notices, Bing results in Start search, the Widgets board. |
+| Privacy | Diagnostic data at "required", tailored experiences, advertising ID, activity history, typing data. Recall (Copilot+ PCs) and the DiagTrack service are off by default. |
+
+Never removed (`$ProtectedPackages`, checked by the tests): the Store, App Installer
+(winget), Windows Security, Notepad, Terminal, Calculator, Photos, Paint, Snipping Tool,
+Camera, the Xbox sign-in, frameworks and media codecs. Not done at all: the account (local
+or Microsoft), OneDrive, Edge, drivers, files.
+
+`-Only id,id` offers just those items; `-Yes` (only with `-Only`) skips the questions.
+
+Tests: `debloat/tests/` (Pester 5, with fakes for everything Windows) and
+PSScriptAnalyzer in the CI job `debloat`; the CI job `debloat-windows` runs the script on a
+Windows runner in Windows PowerShell 5.1: `-List`, then registry items twice, and the second
+run must find nothing to do.
+
+## The stick
+
+Design and reasons: [decision 0003](decisions/0003-stick-layout.md). Written from the image,
+the stick has the first three MBR slots; `pocketagent-setup layout` (at home, or
+"Prepare the stick's free space" in the menu, which runs `pa-layout`) divides the rest:
+
+| Where | Partition | File system | Purpose |
+| --- | --- | --- | --- |
+| slot 1 | the ISO image | ISO 9660 | the live system, written as is |
+| slot 2 | the EFI partition inside the ISO | FAT | shim and grub, for UEFI boot |
+| slot 3 | `POCKETAGENT`, 256 MiB | FAT32 | the vault, its setup tool and the encrypted reports (see "The vault") |
+| slot 4, from 8 GiB | extended partition | | holds the logical partitions below |
+| logical | `PA-WINDOWS`, 8 GiB | FAT32 | the Windows installer, `install.wim` split under 4 GiB |
+| logical | `PA-LINUX1` to `PA-LINUX3`, 8 GiB each | FAT32 | one Linux installer each, booting with its own shim |
+| logical | `PA-DATA`, the rest | exFAT | `models/` (local models), `isos/` (the downloaded ISOs) |
+
+The first 8 GiB belong to the image: the layout writes nothing there but slot 4 in sector
+0, and `check-iso.sh` checks that the image stays inside them and leaves slot 4 free.
+Fewer Linux slots on a smaller stick (`--linux=N`); under 32 GB it refuses.
+
+**How it is written.** On Linux and on the stick, `pocketagent-setup` writes the extended
+boot records itself (sector 0 last, so a write that stops halfway changes nothing), tells
+the kernel with `partx`, and formats with `mkfs.fat` and `mkfs.exfat`. On Windows it runs a
+`diskpart` script, as administrator. macOS cannot make logical partitions: use the menu.
+
+**Safety.** It works only on the disk under the `POCKETAGENT` drive it was started from:
+a removable USB disk (on the stick: the boot disk) whose image is called `POCKETAGENT`,
+with the FAT32 `POCKETAGENT` partition in slot 3 and slot 4 free. It shows the layout and
+asks the person to type the disk's name; without a terminal it refuses. It keeps the
+vault in memory, and afterwards checks that slots 1 to 3 and the vault are unchanged.
+
+**After an image update** sector 0 is the image's own again and slot 4 is empty, but the
+partitions at 8 GiB are untouched. `pocketagent-setup layout` finds them and puts slot 4
+back without formatting anything.
+
+Not built yet: filling the slots (installers, work package C) and `models/` (local
+models, work package D); persistence for `~/work` (roadmap M2), later a file on `PA-DATA`
+or a slot of its own.

@@ -135,6 +135,28 @@ show_inventory() {
 	fi
 }
 
+# The hardware workshop (pa-workshop): pick a check, run it, show where the report went.
+workshop() {
+	local choice
+	choice=$(whiptail --title "Hardware workshop" --notags --menu \
+		"Each test writes a report to ~/work/reports. Stress tests stop at their time or temperature limit; Ctrl+C stops them sooner." \
+		18 72 7 \
+		health "Health check: a verdict per part (good, watch, replace)" \
+		specs "Specs: links and memory, next to the spec sheet" \
+		cpu "Stress test: CPU (10 minutes)" \
+		memory "Stress test: memory (30 minutes)" \
+		gpu "Stress test: graphics card (10 minutes)" \
+		3>&1 1>&2 2>&3) || return 0
+	clear
+	case $choice in
+		health | specs) sudo pa-workshop "$choice" || true ;;
+		cpu | memory | gpu) sudo pa-workshop stress "$choice" || true ;;
+	esac
+	echo
+	echo "Disk tests need a disk name: open the shell and run sudo pa-workshop stress disk DISK."
+	read -r -p "Press Enter to return to the menu. " _
+}
+
 show_status() {
 	status_text
 	echo
@@ -168,6 +190,8 @@ menu() {
 			vpn "VPN: Mullvad or Tailscale on or off"
 			disks "Show the disks and the disk guard"
 			inventory "Machine inventory: a read-only report"
+			workshop "Hardware workshop: health check, stress tests, specs"
+			layout "Prepare the stick's free space for installers and models"
 			shell "Open a shell (type 'pocketagent' to come back)"
 			poweroff "Shut down"
 		)
@@ -180,6 +204,12 @@ menu() {
 			vpn) pa-vpn ;;
 			disks) show_disks ;;
 			inventory) show_inventory ;;
+			workshop) workshop ;;
+			layout)
+				clear
+				pa-layout || true
+				read -r -p "Press Enter to return to the menu. " _
+				;;
 			shell)
 				clear
 				echo "Type 'pocketagent' to open the menu again."

@@ -38,6 +38,8 @@ What is on this drive
 ---------------------
 POCKETAGENT.txt   this file
 setup/            pocketagent-setup for Windows, macOS and Linux
+debloat/          tidy up an installed Windows: double-click Start-Debloat.cmd
+                  inside that Windows (see debloat/README.txt)
 AGENTS.md, .claude/  instructions for an agent that helps you set up the stick
 vault/            (after setup) the vault: everything in it is encrypted
 reports/          (after use) reports from the machines, each one encrypted

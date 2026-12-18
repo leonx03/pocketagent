@@ -28,6 +28,8 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup remove NAME     delete one
   pocketagent-setup status          is there a vault, and which secrets are in it
   pocketagent-setup passwd          change the passphrase
+  pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
+  pocketagent-setup layout plan     show that layout without changing anything
   pocketagent-setup reports         read the reports from the target machines: decrypts them
                                     into a new folder (or --to DIR) and shows where
   pocketagent-setup reports list    which reports are on the stick; no passphrase needed
@@ -43,6 +45,7 @@ On the stick itself (pa-vault runs these):
 
 NAME is one of: claude, anthropic, openai, gemini, mullvad, tailscale.
 Options: --stick DIR   the stick's POCKETAGENT drive (default: found from where this program is)
+         --linux=N     layout: the number of Linux installer slots (default 3)
          --stdin       read the passphrase or secret from standard input (for scripts and tests)
 
 Passphrases and tokens are typed into this program's own prompt and never shown.
@@ -155,6 +158,8 @@ func run(args []string) error {
 		return cmdPasswd(v)
 	case "unlock":
 		return cmdUnlock(v)
+	case "layout":
+		return cmdLayout(stick, args[1:])
 	case "sync":
 		return cmdSync(v)
 	case "reports":

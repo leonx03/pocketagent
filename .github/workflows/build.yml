@@ -25,6 +25,59 @@ jobs:
       - name: Lint scripts
         run: bash scripts/lint.sh
 
+  debloat:
+    # debloat/pocketagent-debloat.ps1, the Windows debloat script: static analysis and the
+    # Pester tests (fakes for everything Windows, so they run here).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: PSScriptAnalyzer and Pester
+        shell: pwsh
+        run: |
+          foreach ($m in 'PSScriptAnalyzer', 'Pester') {
+            if (-not (Get-Module -ListAvailable $m | Where-Object { $m -ne 'Pester' -or $_.Version.Major -ge 5 })) {
+              Install-Module $m -Force -Scope CurrentUser -MinimumVersion ($(if ($m -eq 'Pester') { '5.0.0' } else { '1.0.0' }))
+            }
+          }
+          $issues = Invoke-ScriptAnalyzer -Path debloat -Recurse -Settings debloat/PSScriptAnalyzerSettings.psd1
+          $issues | Format-Table -AutoSize | Out-String -Width 200 | Write-Host
+          if ($issues) { throw "PSScriptAnalyzer: $(@($issues).Count) findings" }
+          Import-Module Pester -MinimumVersion 5.0.0
+          $cfg = New-PesterConfiguration
+          $cfg.Run.Path = 'debloat/tests'
+          $cfg.Run.Exit = $true
+          $cfg.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $cfg
+
+  debloat-windows:
+    # The same script on a real Windows, in Windows PowerShell 5.1 as on a PC: list the
+    # state, apply the registry items twice (the second run must find nothing to do).
+    # The runner is a throwaway VM without System Restore, hence -NoRestorePoint.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: List, apply, apply again
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = 'debloat\pocketagent-debloat.ps1'
+          $log = Join-Path $env:RUNNER_TEMP 'debloat'
+          function Run([string[]] $ArgList) {
+            $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script @ArgList -LogDir $log 2>&1 | Out-String
+            Write-Host $out
+            return [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
+          }
+          $r = Run @('-List')
+          if ($r.Code -ne 0 -or $r.Out -notmatch 'apps\.clipchamp') { throw "-List failed ($($r.Code))" }
+          $ids = 'ads.start,ads.lockscreen,ads.web-search,privacy.diagnostic-data,privacy.advertising-id,apps.clipchamp'
+          $r = Run @('-Only', $ids, '-Yes', '-NoRestorePoint')
+          if ($r.Code -ne 0) { throw "first run failed ($($r.Code))" }
+          $r = Run @('-Only', $ids, '-Yes', '-NoRestorePoint')
+          if ($r.Code -ne 0 -or $r.Out -notmatch 'Nothing to do') { throw 'second run was not a no-op: the script is not idempotent' }
+          $json = Get-ChildItem $log -Filter *.json | Select-Object -First 1
+          if (-not $json) { throw 'no JSON log was written' }
+          Get-Content $json.FullName | Write-Host
+
   setup:
     # pocketagent-setup (setup/, Go): tests, then the binaries the ISO and its
     # POCKETAGENT partition carry (decision 0002).
@@ -41,6 +94,11 @@ jobs:
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above need formatting" >&2; exit 1; }
           go vet ./...
           go test ./...
+      - name: Test the stick layout on an image file
+        # pocketagent-setup layout (decision 0003) on a loop device: needs root.
+        run: |
+          sudo apt-get install -y dosfstools exfatprogs
+          sudo env "PATH=$PATH" bash scripts/test-layout.sh
       - name: Build for Windows, macOS and Linux
         env:
           POCKETAGENT_VERSION_SUFFIX: ${{ github.ref_type != 'tag' && format('.{0}', github.run_number) || '' }}
