@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check a built ISO without booting it: the Secure Boot chain is signed, the pocketagent
-# pieces and every agent from agents.list are inside, and the POCKETAGENT partition is there.
+# pieces and every agent from agents.list are inside, the POCKETAGENT partition is there, and
+# the stick layout of decision 0003 has room.
 #
 #   scripts/check-iso.sh out/pocketagent-<version>-amd64.iso
 #
@@ -76,6 +77,7 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /usr/share/consolefonts/CyrKoi-Fixed16.psf.gz "console font with half blocks, for the QR code"
 	has /usr/local/bin/pa-vault "vault menu (pa-vault)"
 	has /usr/local/bin/pocketagent-setup "vault tool (pocketagent-setup)"
+	has /usr/local/bin/pa-layout "stick layout (pa-layout)"
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
@@ -133,6 +135,26 @@ if [ -n "$part" ]; then
 	if grep -qi '/vault$' "$tmp/part-root"; then bad "the image holds a vault"; else ok "no vault in the image"; fi
 else
 	bad "no POCKETAGENT partition (MBR type 0x0c) after the ISO"
+fi
+
+# 5. Room for the stick layout (decision 0003): POCKETAGENT in MBR slot 3, slot 4 free for
+#    the extended partition, and the whole image inside the first 8 GiB.
+table=$(bash "$ROOT/scripts/mbr-partitions.sh" "$iso")
+if awk '$1 == 3 && $2 == "0x0c" { found = 1 } END { exit !found }' <<<"$table"; then
+	ok "POCKETAGENT is in MBR slot 3"
+else
+	bad "POCKETAGENT is not in MBR slot 3: $(tr '\n' ';' <<<"$table")"
+fi
+if awk '$1 == 4 { used = 1 } END { exit used }' <<<"$table"; then
+	ok "MBR slot 4 is free for the stick layout"
+else
+	bad "MBR slot 4 is used, the stick layout needs it"
+fi
+end=$(awk '{ e = $3 + $4; if (e > m) m = e } END { print m + 0 }' <<<"$table")
+if [ "$end" -le $((8 * 1024 * 1024 * 2)) ]; then
+	ok "the image ends at $((end / 2048)) MiB, inside the first 8 GiB"
+else
+	bad "the image ends at $((end / 2048)) MiB, beyond the 8 GiB the stick layout leaves it"
 fi
 
 if [ "$failed" -ne 0 ]; then

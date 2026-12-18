@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# pa-layout: divide the stick's free space into installer slots and PA-DATA (decision 0003).
+#
+#   pa-layout          show the layout, ask, then create it (or restore it after an image update)
+#   pa-layout plan     show what it would do, change nothing
+#
+# The work is done by `pocketagent-setup layout`; this finds and mounts the stick's
+# POCKETAGENT partition for it. Only the disk the system booted from is touched, and only a
+# person at a terminal can say yes.
+set -euo pipefail
+
+SETUP=/usr/local/bin/pocketagent-setup
+MNT=/run/pocketagent/stick
+LABEL=POCKETAGENT
+
+die() { echo "pa-layout: $*" >&2; exit 1; }
+
+{ [ -t 0 ] && [ -t 1 ]; } || die "this needs a person at a terminal; an agent cannot do it for them"
+
+# The POCKETAGENT partition on the boot disk, as pa-vault finds it.
+partition() {
+	local src disk
+	src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null) || return 0
+	[ -b "$src" ] || return 0
+	disk=$(lsblk -dno PKNAME "$src" 2>/dev/null || true)
+	if [ -n "$disk" ]; then disk=/dev/$disk; else disk=$src; fi
+	lsblk -rno PATH,FSTYPE,LABEL "$disk" 2>/dev/null | awk -v l="$LABEL" '$2 == "vfat" && $3 == l { print $1; exit }'
+}
+
+if ! mountpoint -q "$MNT"; then
+	part=$(partition)
+	[ -n "$part" ] || die "this stick has no POCKETAGENT partition (an image from before the vault)"
+	sudo mkdir -p "$MNT"
+	sudo mount -t vfat -o "uid=$(id -u),gid=$(id -g),fmask=0177,dmask=0077,noexec,nosuid,nodev,flush" "$part" "$MNT"
+fi
+
+case ${1:-} in
+	'') sudo "$SETUP" layout --stick "$MNT" ;;
+	plan) sudo "$SETUP" layout plan --stick "$MNT" ;;
+	-h | --help | help) sed -n '2,9s/^# \{0,1\}//p' "$0" ;;
+	*) sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
