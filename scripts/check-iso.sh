@@ -102,6 +102,30 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /etc/skel/.codex/config.toml "Codex: the local model provider"
 	has /etc/skel/.codex/local.config.toml "Codex: profile local"
 	has /etc/skel/.config/opencode/opencode.json "opencode: the local model provider"
+	# pstack (decision 0011): installed, but nothing of it fires unless the person types /potato.
+	has /usr/local/share/pstack/skills/poteto-mode/SKILL.md "pstack (for /potato)"
+	has /etc/skel/.claude/skills/potato/SKILL.md "the /potato skill"
+	if grep -qE '^/usr/local/share/pstack/(skills/setup-pstack|\.claude-plugin|plugin\.json)' "$tmp/files"; then
+		bad "pstack's setup-pstack or plugin manifest is in the image"
+	else
+		ok "pstack without setup-pstack and without a plugin manifest"
+	fi
+	if grep -qE '^/etc/skel/(\.claude/(rules|agents|hooks|plugins|settings[^/]*\.json)|\.agents|\.gemini/skills|\.codex/skills)(/|$)' "$tmp/files"; then
+		bad "rules, agents, hooks, plugins or settings under /etc/skel that agents load on their own"
+	else
+		ok "no rules, agents, hooks or plugins that load on their own"
+	fi
+	potato=$(unsquashfs -cat "$tmp/filesystem.squashfs" etc/skel/.claude/skills/potato/SKILL.md 2>/dev/null || true)
+	if grep -qx 'disable-model-invocation: true' <<<"$potato"; then
+		ok "/potato runs only when typed"
+	else
+		bad "/potato can be started by the model on its own"
+	fi
+	if grep -q '"potato": "deny"' <<<"$(unsquashfs -cat "$tmp/filesystem.squashfs" etc/skel/.config/opencode/opencode.json 2>/dev/null || true)"; then
+		ok "opencode does not offer /potato"
+	else
+		bad "opencode can load /potato from ~/.claude/skills"
+	fi
 	if grep -qiE '\.gguf$' "$tmp/files"; then
 		bad "a model file in the image: models belong on PA-DATA ($(grep -iE '\.gguf$' "$tmp/files" | head -n 3 | tr '\n' ' '))"
 	else

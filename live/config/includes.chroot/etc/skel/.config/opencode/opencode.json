@@ -18,5 +18,10 @@
         }
       }
     }
+  },
+  "permission": {
+    "skill": {
+      "potato": "deny"
+    }
   }
 }

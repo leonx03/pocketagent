@@ -590,3 +590,12 @@ exec-agent`, with the provider from their config in `/etc/skel`:
 
 Their default stays the online provider. `pa-inventory` adds the graphics memory to its
 GPU section.
+
+## pstack (/potato)
+
+[Decision 0011](decisions/0011-pstack-potato.md). pstack, Lauren Tan's skills for rigorous
+agent work (MIT, from cursor/plugins), is in `/usr/local/share/pstack`, pinned to one commit
+by `5060-pocketagent-pstack.hook.chroot`. No agent looks there. Only `/potato` in Claude
+Code (`~/.claude/skills/potato/SKILL.md`, which the model cannot start) reads it, with the
+stick's `AGENTS.md` above every pstack rule. opencode's config denies that skill.
+`check-iso.sh` fails the build if anything of it could load on its own.

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Install pstack (Lauren Tan's engineering skills, MIT, github.com/cursor/plugins) for the
+# /potato skill in Claude Code. Decision 0011: it lands in /usr/local/share/pstack, a folder
+# no agent searches for skills, so nothing of it loads or fires unless the person types
+# /potato. The Claude Code copy of the plugin is pinned to one commit, and the checksum of
+# its files is pinned here: a changed tree fails the build instead of landing on the stick.
+# To update: pick a commit of cursor/plugins, run this fetch by hand, and copy the line
+# printed by the sha256sum pipe below.
+set -eu
+
+PSTACK_COMMIT=2fe20ae5594afb9531310e2757d2b9b07d931124
+PSTACK_TREE_SHA256=cf152d157305f897f9e277eefae2ff542ec6955c302e968a8fc1d4dd2bdaa007
+DEST=/usr/local/share/pstack
+SUBDIR=harness/pstack/claude-code
+
+tmp=$(mktemp -d)
+git -C "$tmp" init -q src
+git -C "$tmp/src" remote add origin https://github.com/cursor/plugins.git
+git -C "$tmp/src" sparse-checkout set --no-cone "/$SUBDIR/"
+git -C "$tmp/src" fetch -q --depth 1 --filter=blob:none origin "$PSTACK_COMMIT"
+git -C "$tmp/src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+[ "$(git -C "$tmp/src" rev-parse HEAD)" = "$PSTACK_COMMIT" ] || { echo "pocketagent: pstack is not at $PSTACK_COMMIT" >&2; exit 1; }
+
+tree=$(cd "$tmp/src/$SUBDIR" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+if [ "$tree" != "$PSTACK_TREE_SHA256" ]; then
+	echo "pocketagent: pstack's files have checksum $tree, expected $PSTACK_TREE_SHA256" >&2
+	exit 1
+fi
+
+rm -rf "$DEST"
+mkdir -p "$DEST"
+cp -a "$tmp/src/$SUBDIR/." "$DEST/"
+rm -rf "$tmp"
+
+version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$DEST/plugin.json")
+
+# Nothing may switch itself on. setup-pstack is the one skill the model may call on its own,
+# and it writes a rule that Claude Code loads into every session: it stays off the stick.
+# The plugin manifest goes too, so the folder never looks like a plugin to install.
+rm -rf "$DEST/skills/setup-pstack" "$DEST/.claude-plugin" "$DEST/plugin.json"
+for f in "$DEST"/skills/*/SKILL.md; do
+	grep -q '^disable-model-invocation: true$' "$f" || { echo "pocketagent: $f can be called by the model on its own" >&2; exit 1; }
+done
+
+chown -R root:root "$DEST"
+chmod -R u=rwX,go=rX "$DEST"
+mkdir -p /usr/local/share/doc/pstack
+cp "$DEST/LICENSE" /usr/local/share/doc/pstack/LICENSE
+
+echo "pstack: ${version} (cursor/plugins@${PSTACK_COMMIT}), only through /potato in Claude Code" >>/etc/pocketagent/build-info
+echo "pocketagent: pstack ${version} in $DEST"
