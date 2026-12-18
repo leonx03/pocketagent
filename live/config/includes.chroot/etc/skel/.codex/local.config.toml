@@ -1,0 +1,4 @@
+# The profile "local" (codex --profile local): the model on this machine, see config.toml.
+model_provider = "pocketagent-local"
+model = "local"
+model_context_window = 16384

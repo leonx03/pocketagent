@@ -1,0 +1,9 @@
+# Codex CLI on the stick. The default stays OpenAI. The provider below is the model that
+# "Local model" in the menu runs on this machine (llama-server, decision 0008); the profile
+# in local.config.toml selects it: codex --profile local. The menu starts Codex that way
+# from "Codex CLI, with the local model".
+
+[model_providers.pocketagent-local]
+name = "Local model on this machine (llama.cpp)"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
