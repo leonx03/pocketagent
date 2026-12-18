@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# pa-vpn: Mullvad (hide this machine's IP address) and Tailscale (reach your own tailnet),
+# each turned on or off from the menu (decision 0005). Both are off at every boot.
+#
+#   pa-vpn                          a small menu: turn Mullvad or Tailscale on or off
+#   pa-vpn mullvad on [COUNTRY]     connect through a Mullvad server (default: nl)
+#   pa-vpn mullvad off
+#   pa-vpn tailscale on             join your tailnet
+#   pa-vpn tailscale off            leave it; the stick logs out of the tailnet
+#   pa-vpn off                      both off (the menu runs this before it shuts down)
+#   pa-vpn status [--short]         what is on
+#
+# The keys come from the unlocked vault: pa-vault add mullvad, pa-vault add tailscale.
+# Without a Tailscale key, Tailscale shows its sign-in link as a QR code instead.
+# Turning a VPN on needs a person at a terminal; an agent's tool calls cannot. Off always works.
+set -euo pipefail
+
+SECRETS=/run/pocketagent/secrets
+RUNDIR=/run/pocketagent/vpn
+# The NetworkManager connection and its interface (at most 15 characters).
+MULLVAD=pa-mullvad
+MULLVAD_RELAYS=https://api.mullvad.net/public/relays/wireguard/v2
+MULLVAD_PORT=51820
+TS_HOSTNAME=pocketagent
+TITLE="VPN"
+
+# A WireGuard key: 32 bytes in base64. Addresses as Mullvad's config generator writes them.
+WG_KEY='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
+IPV4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+IPV4_NET='^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
+IPV6_NET='^[0-9A-Fa-f:]+/[0-9]{1,3}$'
+RELAY_NAME='^[a-z0-9-]{1,40}$'
+COUNTRY='^[a-z]{2}$'
+
+die() { echo "pa-vpn: $*" >&2; exit 1; }
+usage() { sed -n '2,15s/^# \{0,1\}//p' "$0"; }
+pause() { read -r -p "Press Enter to continue. " _; }
+need_terminal() {
+	{ [ -t 0 ] && [ -t 1 ]; } || die "$1 needs a person at a terminal; an agent cannot do it for them"
+}
+
+# --- Mullvad: plain WireGuard through NetworkManager ---------------------------------
+
+mullvad_is_on() {
+	nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx "$MULLVAD"
+}
+
+mullvad_relay() { cat "$RUNDIR/mullvad-relay" 2>/dev/null || echo "a Mullvad server"; }
+
+mullvad_on() {
+	local country=${1:-nl} key addr4 addr6 extra relays line host ip pub gw conf check
+	need_terminal "turning Mullvad on"
+	[[ $country =~ $COUNTRY ]] || die "a country is two letters, such as nl or de"
+	[ -r "$SECRETS/MULLVAD_WIREGUARD" ] ||
+		die "no Mullvad key: unlock the vault, or add one with: pa-vault add mullvad"
+	# The secret is "PRIVATEKEY,IPV4/32,IPV6/128", from Mullvad's WireGuard config generator.
+	IFS=, read -r key addr4 addr6 extra <"$SECRETS/MULLVAD_WIREGUARD"
+	[[ $key =~ $WG_KEY && $addr4 =~ $IPV4_NET && -z $extra ]] ||
+		die "the Mullvad key in the vault is not PRIVATEKEY,ADDRESS; add it again"
+	[ -z "$addr6" ] || [[ $addr6 =~ $IPV6_NET ]] || die "the Mullvad IPv6 address in the vault is not valid"
+
+	echo "Looking up Mullvad's servers in '$country'..."
+	relays=$(curl -fsS --proto =https --max-time 20 --max-filesize 4194304 "$MULLVAD_RELAYS") ||
+		die "could not reach api.mullvad.net; is this machine online?"
+	gw=$(jq -r '.wireguard.ipv4_gateway // empty' <<<"$relays")
+	line=$(jq -r --arg c "$country-" '.wireguard.relays[]
+		| select(.active and (.location | startswith($c)))
+		| [.hostname, .ipv4_addr_in, .public_key] | @tsv' <<<"$relays" | shuf -n1)
+	[ -n "$line" ] || die "Mullvad has no active server in '$country'"
+	IFS=$'\t' read -r host ip pub <<<"$line"
+	[[ $host =~ $RELAY_NAME && $ip =~ $IPV4 && $pub =~ $WG_KEY && $gw =~ $IPV4 ]] ||
+		die "Mullvad's server list did not look right; not connecting"
+
+	mullvad_off
+	sudo install -d -m 0700 "$RUNDIR"
+	# nmcli names the connection and its interface after the file. The private key goes
+	# through stdin and a root-only file in RAM, never on a command line.
+	conf="$RUNDIR/$MULLVAD.conf"
+	{
+		printf '[Interface]\nPrivateKey = %s\nAddress = %s%s\nDNS = %s\n\n' \
+			"$key" "$addr4" "${addr6:+,$addr6}" "$gw"
+		printf '[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = %s:%s\n' \
+			"$pub" "$ip" "$MULLVAD_PORT"
+	} | sudo sh -c 'umask 077 && cat >"$1"' sh "$conf"
+	if ! sudo nmcli connection import type wireguard file "$conf" >/dev/null; then
+		sudo rm -f "$conf"
+		die "NetworkManager did not take the WireGuard connection"
+	fi
+	sudo rm -f "$conf"
+	# Never on its own; all DNS through Mullvad's resolver in the tunnel.
+	sudo nmcli connection modify "$MULLVAD" connection.autoconnect no \
+		ipv4.dns-search '~.' ipv4.dns-priority -50
+	if [ -z "$addr6" ]; then
+		echo "pa-vpn: no IPv6 address for Mullvad in the vault; IPv6 does not go through the tunnel." >&2
+	fi
+	if ! sudo nmcli connection up "$MULLVAD" >/dev/null; then
+		mullvad_off
+		die "could not connect to $host"
+	fi
+	echo "$host" | sudo tee "$RUNDIR/mullvad-relay" >/dev/null
+
+	# Mullvad's own check: does the internet see a Mullvad address?
+	if check=$(curl -fsS --proto =https --max-time 15 https://am.i.mullvad.net/json 2>/dev/null) &&
+		[ "$(jq -r '.mullvad_exit_ip' <<<"$check")" = true ]; then
+		echo "Mullvad is ON through $host. The internet sees $(jq -r '.ip + " (" + .city + ", " + .country + ")"' <<<"$check")."
+	else
+		echo "Connected to $host, but am.i.mullvad.net did not confirm it. Check with: curl https://am.i.mullvad.net"
+	fi
+}
+
+mullvad_off() {
+	if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$MULLVAD"; then
+		sudo nmcli connection down "$MULLVAD" >/dev/null 2>&1 || true
+		sudo nmcli connection delete "$MULLVAD" >/dev/null 2>&1 || true
+	fi
+	sudo rm -f "$RUNDIR/mullvad-relay"
+}
+
+# --- Tailscale --------------------------------------------------------------------------
+
+tailscale_is_on() {
+	systemctl is-active --quiet tailscaled.service &&
+		[ "$(tailscale status --json 2>/dev/null | jq -r '.BackendState')" = Running ]
+}
+
+tailscale_on() {
+	local args
+	need_terminal "turning Tailscale on"
+	command -v tailscale >/dev/null || die "Tailscale is not on this stick"
+	sudo systemctl start tailscaled.service
+	# Shields up: the stick reaches the tailnet, nothing in the tailnet reaches the stick.
+	# No MagicDNS: tailscaled and NetworkManager would both write /etc/resolv.conf.
+	args=(--hostname="$TS_HOSTNAME" --shields-up --accept-dns=false --accept-routes=false)
+	if [ -r "$SECRETS/TS_AUTHKEY" ]; then
+		# By file, so the key is never on a command line.
+		sudo tailscale up "${args[@]}" --auth-key="file:$SECRETS/TS_AUTHKEY" ||
+			die "Tailscale did not accept the key from the vault; is it still valid?"
+	else
+		tailscale_signin "${args[@]}"
+	fi
+	echo
+	echo "Tailscale is ON. This stick: $(tailscale ip -4 2>/dev/null | head -n1)"
+	echo "Your tailnet:"
+	tailscale status --peers 2>/dev/null | sed 's/^/  /' || true
+}
+
+# Sign in with the phone: tailscale up prints a short link; show it as a QR code. Its own
+# --qr uses half blocks, which the console's default fonts lack (see pa-qr), so qrencode
+# draws it with full-width cells instead; a link this short fits.
+tailscale_signin() {
+	local out pid url='' i
+	out=$(mktemp)
+	# shellcheck disable=SC2024 # the output file is ours, only tailscale runs as root
+	sudo tailscale up "$@" >"$out" 2>&1 &
+	pid=$!
+	for i in $(seq 60); do
+		url=$(grep -oE 'https://[A-Za-z0-9./_?=&%-]+' "$out" | head -n1 || true)
+		[ -n "$url" ] && break
+		kill -0 "$pid" 2>/dev/null || break
+		sleep 1
+	done
+	if [ -n "$url" ]; then
+		echo "No Tailscale key in the vault: sign in with your phone. Scan this code, or open:"
+		echo "  $url"
+		echo
+		qrencode -t ANSI -m 2 "$url" || true
+		echo
+		echo "Waiting for the sign-in... (to skip this next time: pa-vault add tailscale)"
+	fi
+	if ! wait "$pid"; then
+		cat "$out" >&2
+		rm -f "$out"
+		die "Tailscale sign-in did not finish (after ${i}s without a link, or it was refused)"
+	fi
+	rm -f "$out"
+}
+
+tailscale_off() {
+	if systemctl is-active --quiet tailscaled.service; then
+		# Logging out removes the stick from the tailnet at once, not when it times out.
+		sudo tailscale logout >/dev/null 2>&1 || true
+		sudo systemctl stop tailscaled.service
+	fi
+}
+
+# --- Status and menu ----------------------------------------------------------------------
+
+status_short() {
+	local m=off t=off
+	mullvad_is_on && m="on ($(mullvad_relay))"
+	tailscale_is_on && t="on ($(tailscale ip -4 2>/dev/null | head -n1))"
+	echo "Mullvad $m, Tailscale $t"
+}
+
+status() {
+	if [ "${1:-}" = --short ]; then
+		status_short
+		return
+	fi
+	echo "VPN: $(status_short)"
+	if tailscale_is_on; then
+		echo
+		tailscale status 2>/dev/null || true
+	fi
+}
+
+menu() {
+	local choice m t
+	need_terminal "the VPN menu"
+	while true; do
+		if mullvad_is_on; then m="Mullvad: turn OFF (now on, $(mullvad_relay))"; else
+			m="Mullvad: turn on (hide this machine's IP address)"; fi
+		if tailscale_is_on; then t="Tailscale: turn OFF (now on)"; else
+			t="Tailscale: turn on (reach your own computers)"; fi
+		choice=$(whiptail --title "$TITLE" --notags --menu "$(status_short)" 14 72 4 \
+			mullvad "$m" tailscale "$t" back "Back" 3>&1 1>&2 2>&3) || return 0
+		clear
+		case $choice in
+			mullvad) if mullvad_is_on; then mullvad_off; else (mullvad_on) || true; fi ;;
+			tailscale) if tailscale_is_on; then tailscale_off; else (tailscale_on) || true; fi ;;
+			*) return 0 ;;
+		esac
+		echo
+		pause
+	done
+}
+
+case ${1:-} in
+	'') menu ;;
+	mullvad | tailscale)
+		case ${2:-} in
+			on) "${1}_on" "${3:-}" ;;
+			off) "${1}_off" ;;
+			*) die "usage: pa-vpn $1 on|off" ;;
+		esac
+		;;
+	off)
+		mullvad_off
+		tailscale_off
+		;;
+	status) status "${2:-}" ;;
+	-h | --help | help) usage ;;
+	*)
+		usage >&2
+		exit 2
+		;;
+esac

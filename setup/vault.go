@@ -36,6 +36,9 @@ var secretKinds = []struct {
 	{"anthropic", "ANTHROPIC_API_KEY", "an Anthropic API key (sk-ant-api03-...), for opencode"},
 	{"openai", "OPENAI_API_KEY", "an OpenAI API key, for Codex CLI and opencode"},
 	{"gemini", "GEMINI_API_KEY", "a Gemini API key, for Gemini CLI"},
+	// For pa-vpn (decision 0005), not for an agent.
+	{"mullvad", "MULLVAD_WIREGUARD", "the stick's Mullvad WireGuard key as PRIVATEKEY,ADDRESS: from a config file of mullvad.net's WireGuard generator, its PrivateKey, a comma, then its Address with no spaces"},
+	{"tailscale", "TS_AUTHKEY", "a Tailscale auth key (tskey-auth-...): ephemeral and reusable, from the admin console's Keys page"},
 }
 
 func secretKind(name string) (env string, ok bool) {
@@ -57,6 +60,10 @@ var (
 // environment variable or a file on the stick free of control characters.
 var secretValue = regexp.MustCompile(`^[\x21-\x7e]+$`)
 
+// The Mullvad secret: a WireGuard private key, its IPv4 address, and optionally its IPv6
+// address, as Mullvad's config generator writes them (pa-vpn checks the same).
+var mullvadValue = regexp.MustCompile(`^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=,([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}(,[0-9A-Fa-f:]+/[0-9]{1,3})?$`)
+
 func validSecret(s string) bool { return len(s) >= 8 && len(s) <= 4096 && secretValue.MatchString(s) }
 
 func checkSecret(name, value string) error {
@@ -71,6 +78,14 @@ func checkSecret(name, value string) error {
 	case "anthropic":
 		if !strings.HasPrefix(value, "sk-ant-api") {
 			return errors.New("an Anthropic API key starts with sk-ant-api")
+		}
+	case "mullvad":
+		if !mullvadValue.MatchString(value) {
+			return errors.New("expected PRIVATEKEY,ADDRESS as in a Mullvad WireGuard config: the 44-character key, a comma, then 10.x.x.x/32 and optionally ,fc00:.../128")
+		}
+	case "tailscale":
+		if !strings.HasPrefix(value, "tskey-") {
+			return errors.New("a Tailscale auth key starts with tskey-")
 		}
 	}
 	return nil
@@ -187,6 +202,11 @@ func (v Vault) Put(name, value string) error {
 	if err := checkSecret(name, value); err != nil {
 		return err
 	}
+	return v.seal(v.secretPath(name), []byte(value))
+}
+
+// seal encrypts data to the vault's public key and writes it to path, atomically.
+func (v Vault) seal(path string, data []byte) error {
 	rcpt, err := v.recipient()
 	if err != nil {
 		return err
@@ -196,16 +216,36 @@ func (v Vault) Put(name, value string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.WriteString(w, value); err != nil {
+	if _, err := w.Write(data); err != nil {
 		return err
 	}
 	if err := w.Close(); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(v.secretsDir(), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return writeFileAtomic(v.secretPath(name), buf.Bytes())
+	return writeFileAtomic(path, buf.Bytes())
+}
+
+// open decrypts a file sealed to the vault with the opened vault key.
+func open(id age.Identity, path string, limit int64) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	r, err := age.Decrypt(bytes.NewReader(data), id)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	plain, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if int64(len(plain)) > limit {
+		return nil, fmt.Errorf("%s: larger than %d bytes", filepath.Base(path), limit)
+	}
+	return plain, nil
 }
 
 func (v Vault) Remove(name string) error {
@@ -238,15 +278,7 @@ func (v Vault) Names() ([]string, error) {
 
 // Get decrypts one secret with the opened vault key.
 func (v Vault) Get(id *age.HybridIdentity, name string) (string, error) {
-	data, err := os.ReadFile(v.secretPath(name))
-	if err != nil {
-		return "", err
-	}
-	r, err := age.Decrypt(bytes.NewReader(data), id)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", name, err)
-	}
-	plain, err := io.ReadAll(r)
+	plain, err := open(id, v.secretPath(name), 4096)
 	if err != nil {
 		return "", err
 	}
@@ -258,8 +290,10 @@ func (v Vault) Get(id *age.HybridIdentity, name string) (string, error) {
 }
 
 // Unlock decrypts every secret into dir (meant to be in RAM), one file per secret named
-// after its environment variable, mode 0600 in a 0700 folder. Returns the names written.
-func (v Vault) Unlock(passphrase, dir string) ([]string, error) {
+// after its environment variable, mode 0600 in a 0700 folder. With home, it also puts the
+// stored credential files there (files.go). It marks the session as unlocked in dir, so
+// that refreshed sign-ins are written back. Returns the names of what it unlocked.
+func (v Vault) Unlock(passphrase, dir, home string) ([]string, error) {
 	id, err := v.Open(passphrase)
 	if err != nil {
 		return nil, err
@@ -286,7 +320,18 @@ func (v Vault) Unlock(passphrase, dir string) ([]string, error) {
 		}
 		done = append(done, n)
 	}
-	return done, nil
+	s := newSession()
+	if home != "" {
+		var files []string
+		files, s, err = v.restoreFiles(id, home)
+		for _, f := range files {
+			done = append(done, f+" (sign-in file)")
+		}
+		if err != nil {
+			return done, err
+		}
+	}
+	return done, writeSession(dir, s)
 }
 
 // writeFileAtomic writes to a temporary file next to path and renames it, so a stick

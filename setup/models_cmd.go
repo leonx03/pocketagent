@@ -204,7 +204,7 @@ func getModel(data string, m Model) error {
 	fmt.Printf("Downloading %s (%.1f GB) from %s\n", m.ID, float64(m.Bytes)/1e9, m.URL())
 	fmt.Printf("License: %s. To %s\n", m.License, final)
 	part := final + ".part"
-	if err := download(m.URL(), part, m.Bytes, m.SHA256); err != nil {
+	if err := downloadModel(m.URL(), part, m.Bytes, m.SHA256); err != nil {
 		return err
 	}
 	if err := os.Rename(part, final); err != nil {
@@ -243,9 +243,9 @@ var httpClient = &http.Client{Transport: &http.Transport{
 	ResponseHeaderTimeout: 60 * time.Second,
 }}
 
-// download fetches url into part, continuing where an earlier attempt stopped, and checks
+// downloadModel fetches url into part, continuing where an earlier attempt stopped, and checks
 // the whole file against want. A file that does not match is deleted.
-func download(url, part string, size int64, want string) error {
+func downloadModel(url, part string, size int64, want string) error {
 	h := sha256.New()
 	var have int64
 	if f, err := os.Open(part); err == nil {

@@ -79,6 +79,89 @@ and stop it: that removes your keys and ends open sessions. A reboot ends it too
 If you cannot reach the address, check that no VPN on your computer routes the same
 network range elsewhere (Tailscale with a subnet route for `192.168.1.0/24`, for example).
 
+## Debloat an installed Windows
+
+For `debloat/pocketagent-debloat.ps1` ([decision 0004](decisions/0004-debloat-inside-windows.md)).
+First in a Windows 11 VM (Hyper-V or VirtualBox, a fresh install from Microsoft's ISO), then
+on a real PC. Take a VM checkpoint first, so you can run it again from scratch.
+
+1. In Windows, open the `POCKETAGENT` drive, folder `debloat`, double-click
+   `Start-Debloat.cmd`. UAC asks; say yes. (In a VM without the stick: copy the folder.)
+2. The list shows only what is still to do. `i 1` shows what item 1 changes. Switch a few
+   items, type `go`, check the plan, type `yes`.
+3. A restore point is made: `rstrui.exe` lists "pocketagent debloat".
+4. Every item ends as `ok`. Sign out and in: Start shows no recommendations, the removed
+   apps are gone from Start, Widgets is gone from the taskbar.
+5. Run it again: "Nothing to do" for what you applied; only what you left off is offered.
+6. The Store still opens and installs an app; `winget --version` works.
+7. `C:\ProgramData\pocketagent\debloat` has a `.log` and a `.json`.
+8. Restore the restore point: the registry items come back, removed apps do not (expected).
+
+Note the Windows edition and version (`winver`) in the table below.
+
+## The hardware workshop
+
+On a machine where the stick boots (package F, `pa-workshop`). Each step writes a report
+to `~/work/reports/`; keep them with the results.
+
+1. **Health check**: `sudo pa-workshop health` with the network up. Is every disk listed
+   (not the stick), are there temperatures, and does "Firmware updates" show an answer from
+   fwupd? On a Windows machine: is "Windows event log" read? Then `--offline` once.
+2. **Specs**: `sudo pa-workshop specs`. Do the PCIe and memory tables match the machine?
+   Then write the spec sheet's values to a file and run `--expect FILE`.
+3. **CPU**: `sudo pa-workshop stress cpu --minutes 5`. Does it find the CPU's sensor? Does
+   Ctrl+C stop it and still write a report?
+4. **Memory**: `sudo pa-workshop stress memory --minutes 10`.
+5. **Graphics card**: `sudo pa-workshop stress gpu --minutes 3`, from the menu's shell on the
+   first console. Does the screen show the test and come back after it? On a machine with
+   two GPUs, also `--gpu SLOT` with the slot from `lspci -D`. Untested so far, NVIDIA
+   (NVK) most of all.
+6. **Disk**: `sudo pa-workshop stress disk /dev/nvme0n1 --surface --minutes 5`. Does it find
+   the disk's temperature? Afterwards `pa-diskguard status` still shows it read-only.
+
+## Installers (decision 0007)
+
+With the stick laid out (`pocketagent-setup layout`) and the installers on it
+(`pocketagent-setup installers` at home), on each machine with Secure Boot on:
+
+1. pocketagent's boot menu lists "Install: ..." for each slot. Pick each one: Windows Setup,
+   Ubuntu's and Debian's installers start; stop each before it changes anything. Omarchy's
+   entry says it needs Secure Boot off and does not start.
+2. In the running menu, "Installers", "Start an installer": the machine restarts and the
+   boot menu has the installer preselected. Restart once more: pocketagent starts as
+   normal (the choice was used once).
+3. The firmware's boot menu (F11, F12, F8 or Esc): are the `PA-WINDOWS` and `PA-LINUX`
+   partitions listed? Do they start?
+4. Debian's installer: does it find its packages (the "CD-ROM") on the slot?
+5. Windows: `pocketagent-setup installers` prints which CA signs its boot manager. Does
+   Setup get past "Where do you want to install Windows?" with the split `install.swm`?
+6. Only if you decide to: Secure Boot off, Omarchy's installer starts; Secure Boot back on.
+
+## A fresh Windows from the stick
+
+For `pocketagent-setup windows` ([decision 0009](decisions/0009-fresh-windows-answer-file.md)).
+First in a Windows 11 VM, then on a real PC. In a VM without the stick: put
+`autounattend.xml` on a small second virtual disk or a virtual floppy (FAT), next to
+Microsoft's ISO.
+
+1. At home: `pocketagent-setup windows`. Keep the defaults, type a name, read the plan,
+   type `yes`. `autounattend.xml` is on `PA-WINDOWS`; open it in a text editor and read it.
+2. Start the Windows installer (firmware boot menu, `PA-WINDOWS`, Secure Boot on).
+   Windows Setup asks for the language, key, edition and **disk** as always.
+3. After the restarts: no Microsoft account screen, no privacy page; the account from
+   step 1 signs in without a password.
+4. A PowerShell window "pocketagent: finishing this new Windows" opens on the desktop
+   (write down: in front or behind, and whether UAC asked). It shows the list with the
+   chosen items ticked. Untick one, type `go`, `yes`. A restore point comes first.
+5. It asks for a password; set one. Sign out and in: the password is needed.
+6. Start shows no recommendations, the removed apps are gone, the Store opens and installs
+   an app, `winget --version` works.
+7. Run `C:\Windows\Setup\Scripts\pocketagent\pocketagent-firstlogon.ps1` again: the
+   debloat says "Nothing to do" (or offers only the one you unticked), no password question.
+8. On a Dutch (or other non-English) Windows: the account is an administrator
+   (`net localgroup administrators`).
+9. `pocketagent-setup windows remove`: the file is gone; the installer is a plain one.
+
 ## Results
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |

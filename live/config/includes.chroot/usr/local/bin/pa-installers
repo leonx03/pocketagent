@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# pa-installers: the installers on the stick (decision 0007). Start one, or put one on the
+# stick from this machine's internet connection.
+#
+#   pa-installers          the menu: start an installer, download one, or find another
+#   pa-installers status   what is in each slot
+#   pa-installers add NAME --url URL --sha256 HASH
+#                          another official ISO; you confirm its source (decision 0007, route 4)
+#
+# The work is done by `pocketagent-setup installers`; this mounts the stick's POCKETAGENT
+# partition for it, as pa-layout does. Only the stick is written to, never a disk of the
+# machine, and nothing changes the machine's firmware settings: an installer starts from
+# pocketagent's own boot menu, or from the firmware's boot menu.
+set -euo pipefail
+
+SETUP=/usr/local/bin/pocketagent-setup
+MNT=/run/pocketagent/stick
+LABEL=POCKETAGENT
+TITLE="pocketagent: installers"
+
+die() { echo "pa-installers: $*" >&2; exit 1; }
+pause() { read -r -p "Press Enter to go back. " _; }
+
+# The POCKETAGENT partition on the boot disk, as pa-vault and pa-layout find it.
+partition() {
+	local src disk
+	src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null) || return 0
+	[ -b "$src" ] || return 0
+	disk=$(lsblk -dno PKNAME "$src" 2>/dev/null || true)
+	if [ -n "$disk" ]; then disk=/dev/$disk; else disk=$src; fi
+	lsblk -rno PATH,FSTYPE,LABEL "$disk" 2>/dev/null | awk -v l="$LABEL" '$2 == "vfat" && $3 == l { print $1; exit }'
+}
+
+mount_stick() {
+	mountpoint -q "$MNT" && return 0
+	local part
+	part=$(partition)
+	[ -n "$part" ] || die "this stick has no POCKETAGENT partition (an image from before the vault)"
+	sudo mkdir -p "$MNT"
+	sudo mount -t vfat -o "uid=$(id -u),gid=$(id -g),fmask=0177,dmask=0077,noexec,nosuid,nodev,flush" "$part" "$MNT"
+}
+
+setup() { sudo "$SETUP" installers "$@" --stick "$MNT"; }
+
+secure_boot_on() { [[ $(mokutil --sb-state 2>/dev/null) == *enabled* ]]; }
+
+# Does this machine's firmware trust Microsoft's 2023 Windows CA? Unknown counts as yes.
+has_2023_ca() {
+	local db
+	db=$(mokutil --db 2>/dev/null) || return 0
+	[ -z "$db" ] && return 0
+	grep -q "Windows UEFI CA 2023" <<<"$db"
+}
+
+# A GRUB environment block (exactly 1024 bytes) with a one-time choice for the boot menu.
+write_next() {
+	local body pad
+	body=$(printf '# GRUB Environment Block\npa_next=%s\n' "$1")
+	body+=$'\n'
+	pad=$((1024 - ${#body}))
+	mkdir -p "$MNT/boot"
+	{
+		printf '%s' "$body"
+		head -c "$pad" /dev/zero | tr '\0' '#'
+	} >"$MNT/boot/pocketagent.env"
+	sync
+}
+
+start_installer() {
+	local lines=() items=() l label sb loader title choice id
+	mapfile -t lines < <(setup slots 2>/dev/null || true)
+	if [ ${#lines[@]} -eq 0 ]; then
+		whiptail --title "$TITLE" --msgbox "No installer on this stick yet.\n\nPick \"Download an installer\" to put one on it from here, or run pocketagent-setup installers on your own computer." 12 70
+		return 0
+	fi
+	for l in "${lines[@]}"; do
+		IFS='|' read -r label _ sb loader title <<<"$l"
+		[ "$sb" = yes ] || title="$title (needs Secure Boot off)"
+		items+=("$label" "$title")
+	done
+	choice=$(whiptail --title "$TITLE" --menu "Start which installer? The machine restarts into it." 16 74 7 \
+		"${items[@]}" 3>&1 1>&2 2>&3) || return 0
+	for l in "${lines[@]}"; do
+		IFS='|' read -r label _ sb loader title <<<"$l"
+		[ "$label" = "$choice" ] && break
+	done
+	if [ "$sb" != yes ] && secure_boot_on; then
+		whiptail --title "$TITLE" --msgbox "$title only starts with Secure Boot off, and Secure Boot is on on this machine.\n\npocketagent never changes that. Whether to switch it off, in this machine's firmware settings, is your decision; switch it back on afterwards. Until then the boot menu will not start it." 14 74
+		return 0
+	fi
+	if [[ $loader == *"Windows UEFI CA 2023"* && $loader != *"PCA 2011"* ]] && ! has_2023_ca; then
+		whiptail --title "$TITLE" --yesno "This Windows installer is signed with Microsoft's 2023 certificate, and this machine's firmware does not list it. It will probably refuse to start it (\"Secure Boot violation\"). A firmware update from the maker usually adds it.\n\nRestart into it anyway?" 14 74 || return 0
+	fi
+	whiptail --title "$TITLE" --yesno "Restart into $title?\n\nThe installer changes nothing until you tell it to. Before you let it install, make sure the right disk is chosen: the disk guard does not protect the machine once another system runs.\n\nIf the boot menu does not pick it by itself, choose \"Install: $title\" there, or the $label drive in the firmware's boot menu." 17 74 || return 0
+	id=$(tr '[:upper:]' '[:lower:]' <<<"$choice")
+	write_next "$id"
+	/usr/local/bin/pa-vault lock >/dev/null 2>&1 || true
+	sudo systemctl reboot
+}
+
+agent_help() {
+	whiptail --title "$TITLE" --msgbox "Another installer, or a newer version:\n\n1. Ask the agent to find the project's official download page, the ISO's https link and the published SHA-256 (or checksum file). It shows you where each came from.\n2. Check that the site is the project's own.\n3. Run it yourself, in a shell:\n\n   pa-installers add NAME --url URL --sha256 HASH\n\nYou confirm the source by typing its host name. The agent cannot do that step for you." 20 76
+}
+
+menu() {
+	local choice
+	while true; do
+		choice=$(whiptail --title "$TITLE" --notags --menu "Installers on this stick: Windows 11, Ubuntu, Debian, Omarchy or your own." 15 74 5 \
+			start "Start an installer (the machine restarts into it)" \
+			status "Show what is on the stick" \
+			get "Download an installer or a newer version, over this machine's internet" \
+			agent "Find another installer with the agent" \
+			back "Back to the main menu" 3>&1 1>&2 2>&3) || return 0
+		case $choice in
+			start) start_installer ;;
+			status) clear; setup status </dev/null || true; pause ;;
+			get) clear; setup || true; pause ;;
+			agent) agent_help ;;
+			back) return 0 ;;
+		esac
+	done
+}
+
+case ${1:-} in
+	'')
+		{ [ -t 0 ] && [ -t 1 ]; } || die "this needs a person at a terminal"
+		mount_stick
+		menu
+		;;
+	status)
+		mount_stick
+		setup status </dev/null
+		;;
+	add)
+		{ [ -t 0 ] && [ -t 1 ]; } || die "adding an installer needs a person at a terminal; an agent cannot do it for them"
+		mount_stick
+		shift
+		setup add "$@"
+		;;
+	-h | --help | help) sed -n '2,13s/^# \{0,1\}//p' "$0" ;;
+	*) sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

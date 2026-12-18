@@ -1,0 +1,9 @@
+#!/bin/sh
+# The hardware workshop (docs/architecture.md, "Hardware workshop"): modes of its files.
+set -eu
+
+chmod 0755 /usr/local/sbin/pa-workshop
+chmod 0644 /usr/local/lib/pocketagent/workshop.py
+
+# fwupd is only asked what updates exist (pa-workshop health); nothing updates firmware on its own.
+systemctl disable fwupd-refresh.timer 2>/dev/null || true

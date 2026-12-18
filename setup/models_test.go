@@ -131,7 +131,7 @@ func TestDownloadAndResume(t *testing.T) {
 	if got := modelState(data, m); got != statePartial {
 		t.Fatalf("state %s, want partial", got)
 	}
-	if err := download(srv.URL, part, m.Bytes, m.SHA256); err != nil {
+	if err := downloadModel(srv.URL, part, m.Bytes, m.SHA256); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(part)
@@ -170,7 +170,7 @@ func TestDownloadAndResume(t *testing.T) {
 func TestDownloadWrongChecksum(t *testing.T) {
 	m, srv, _ := testModel(t, []byte("not the model you are looking for"))
 	part := filepath.Join(t.TempDir(), "x.part")
-	err := download(srv.URL, part, m.Bytes, strings.Repeat("0", 64))
+	err := downloadModel(srv.URL, part, m.Bytes, strings.Repeat("0", 64))
 	if err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("wrong checksum accepted: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestDownloadWrongChecksum(t *testing.T) {
 func TestDownloadServerError(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	err := download(srv.URL, filepath.Join(t.TempDir(), "x.part"), 10, strings.Repeat("0", 64))
+	err := downloadModel(srv.URL, filepath.Join(t.TempDir(), "x.part"), 10, strings.Repeat("0", 64))
 	if err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("got %v, want the 404", err)
 	}
