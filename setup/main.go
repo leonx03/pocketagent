@@ -31,6 +31,8 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup unlock --to DIR decrypt every secret into DIR (on the stick: RAM)
   pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
   pocketagent-setup layout plan     show that layout without changing anything
+  pocketagent-setup installers      put Windows 11, Ubuntu, Debian and Omarchy installers in the slots
+                                    (installers help: every way, with downloads checked)
   pocketagent-setup version
 
 NAME is one of: claude, anthropic, openai, gemini.
@@ -65,13 +67,16 @@ func main() {
 	pauseIfDoubleClicked()
 }
 
+// valueFlags are the flags that take the next argument as their value.
+var valueFlags = map[string]bool{"stick": true, "to": true, "edition": true, "slot": true, "sha256": true, "url": true, "sums": true}
+
 // parseArgs lets flags come before or after the command, as people type them.
 func parseArgs(in []string) []string {
 	var flags, rest []string
 	for i := 0; i < len(in); i++ {
 		a := in[i]
 		switch {
-		case a == "--stick" || a == "-stick" || a == "--to" || a == "-to":
+		case valueFlags[strings.TrimLeft(a, "-")] && !strings.Contains(a, "="):
 			flags = append(flags, a)
 			if i+1 < len(in) {
 				i++
@@ -135,6 +140,12 @@ func run(args []string) error {
 		return cmdUnlock(v)
 	case "layout":
 		return cmdLayout(stick, args[1:])
+	case "installers":
+		if len(args) > 1 && args[1] == "help" {
+			fmt.Println(installersUsage)
+			return nil
+		}
+		return cmdInstallers(stick, args[1:])
 	default:
 		return fmt.Errorf("unknown command %q; see pocketagent-setup help", cmd)
 	}
