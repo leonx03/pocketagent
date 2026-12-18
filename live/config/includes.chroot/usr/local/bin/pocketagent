@@ -2,7 +2,7 @@
 # pocketagent: the start menu on the stick. Get online, check the disks, pick an agent.
 #
 #   pocketagent           open the menu
-#   pocketagent status    print Secure Boot, network, disk guard, remote help, vault and agent versions
+#   pocketagent status    print Secure Boot, network, disk guard, remote help, vault, VPN and agent versions
 #   pocketagent --help    this text
 set -uo pipefail
 
@@ -47,6 +47,7 @@ status_text() {
 	printf 'Disk guard:  %s\n' "$("$DISKGUARD" status --short 2>/dev/null || echo unknown)"
 	printf 'Remote help: %s\n' "$(pa-remote-help status --short 2>/dev/null || echo unknown)"
 	printf 'Vault:       %s\n' "$("$VAULT" status --short 2>/dev/null || echo unknown)"
+	printf 'VPN:         %s\n' "$(pa-vpn status --short 2>/dev/null || echo unknown)"
 }
 
 # Lines "command|package|label" for every agent that is actually installed.
@@ -134,6 +135,28 @@ show_inventory() {
 	fi
 }
 
+# The hardware workshop (pa-workshop): pick a check, run it, show where the report went.
+workshop() {
+	local choice
+	choice=$(whiptail --title "Hardware workshop" --notags --menu \
+		"Each test writes a report to ~/work/reports. Stress tests stop at their time or temperature limit; Ctrl+C stops them sooner." \
+		18 72 7 \
+		health "Health check: a verdict per part (good, watch, replace)" \
+		specs "Specs: links and memory, next to the spec sheet" \
+		cpu "Stress test: CPU (10 minutes)" \
+		memory "Stress test: memory (30 minutes)" \
+		gpu "Stress test: graphics card (10 minutes)" \
+		3>&1 1>&2 2>&3) || return 0
+	clear
+	case $choice in
+		health | specs) sudo pa-workshop "$choice" || true ;;
+		cpu | memory | gpu) sudo pa-workshop stress "$choice" || true ;;
+	esac
+	echo
+	echo "Disk tests need a disk name: open the shell and run sudo pa-workshop stress disk DISK."
+	read -r -p "Press Enter to return to the menu. " _
+}
+
 show_status() {
 	status_text
 	echo
@@ -164,8 +187,10 @@ menu() {
 			network "Connect to Wi-Fi or check the network"
 			vault "Vault: unlock, lock or set up your sign-ins"
 			remote "Remote help over SSH: let a helper log in, or stop it"
+			vpn "VPN: Mullvad or Tailscale on or off"
 			disks "Show the disks and the disk guard"
 			inventory "Machine inventory: a read-only report"
+			workshop "Hardware workshop: health check, stress tests, specs"
 			layout "Prepare the stick's free space for installers and models"
 			installers "Installers: start Windows, Ubuntu, Debian or Omarchy setup"
 			shell "Open a shell (type 'pocketagent' to come back)"
@@ -177,8 +202,10 @@ menu() {
 			network) nmtui ;;
 			vault) "$VAULT" ;;
 			remote) pa-remote-help ;;
+			vpn) pa-vpn ;;
 			disks) show_disks ;;
 			inventory) show_inventory ;;
+			workshop) workshop ;;
 			layout)
 				clear
 				pa-layout || true
@@ -192,6 +219,7 @@ menu() {
 				;;
 			poweroff)
 				"$VAULT" lock >/dev/null 2>&1 || true
+				pa-vpn off >/dev/null 2>&1 || true
 				sudo systemctl poweroff
 				;;
 			*) launch "$choice" ;;

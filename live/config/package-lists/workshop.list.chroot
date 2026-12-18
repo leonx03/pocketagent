@@ -1,0 +1,15 @@
+# The hardware workshop: pa-workshop (docs/architecture.md, "Hardware workshop").
+# Recommends are off (see auto/config), so what the tools need at run time is named here.
+
+# Stress tests: CPU, memory, graphics (Vulkan on Mesa: AMD, Intel, NVIDIA through NVK)
+stress-ng
+memtester
+vkmark
+mesa-vulkan-drivers
+vulkan-tools
+# Disks, read-only: fio --readonly; badblocks (in e2fsprogs) without -w or -n
+fio
+# Firmware updates available from the maker (LVFS): listed, never installed
+fwupd
+# Windows' event log in the health check
+python3-evtx
