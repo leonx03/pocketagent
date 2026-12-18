@@ -166,6 +166,7 @@ menu() {
 			remote "Remote help over SSH: let a helper log in, or stop it"
 			disks "Show the disks and the disk guard"
 			inventory "Machine inventory: a read-only report"
+			layout "Prepare the stick's free space for installers and models"
 			shell "Open a shell (type 'pocketagent' to come back)"
 			poweroff "Shut down"
 		)
@@ -177,6 +178,11 @@ menu() {
 			remote) pa-remote-help ;;
 			disks) show_disks ;;
 			inventory) show_inventory ;;
+			layout)
+				clear
+				pa-layout || true
+				read -r -p "Press Enter to return to the menu. " _
+				;;
 			shell)
 				clear
 				echo "Type 'pocketagent' to open the menu again."

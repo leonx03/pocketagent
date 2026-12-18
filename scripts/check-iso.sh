@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check a built ISO without booting it: the Secure Boot chain is signed, the pocketagent
-# pieces and every agent from agents.list are inside, and the POCKETAGENT partition is there.
+# pieces and every agent from agents.list are inside, the POCKETAGENT partition is there, and
+# the stick layout of decision 0003 has room.
 #
 #   scripts/check-iso.sh out/pocketagent-<version>-amd64.iso
 #
@@ -40,19 +41,19 @@ echo "== $iso ($(du -h "$iso" | cut -f1))"
 
 # 1. Secure Boot chain: firmware -> shim (Microsoft) -> grub (Debian) -> kernel (Debian).
 if iso_get "$tmp/shim.efi" /EFI/boot/bootx64.efi /EFI/BOOT/BOOTX64.EFI || esp_get "$tmp/shim.efi" /EFI/boot/bootx64.efi; then
-	if signers "$tmp/shim.efi" | grep -q Microsoft; then ok "shim (bootx64.efi) is signed by Microsoft"; else bad "shim (bootx64.efi) is not signed by Microsoft"; fi
+	if grep -q Microsoft <<<"$(signers "$tmp/shim.efi")"; then ok "shim (bootx64.efi) is signed by Microsoft"; else bad "shim (bootx64.efi) is not signed by Microsoft"; fi
 else
 	bad "no bootx64.efi in the ISO or its EFI image"
 fi
 
 if iso_get "$tmp/grub.efi" /EFI/boot/grubx64.efi /EFI/BOOT/GRUBX64.EFI || esp_get "$tmp/grub.efi" /EFI/boot/grubx64.efi; then
-	if signers "$tmp/grub.efi" | grep -qi debian; then ok "grub (grubx64.efi) is signed by Debian"; else bad "grub (grubx64.efi) is not signed by Debian"; fi
+	if grep -qi debian <<<"$(signers "$tmp/grub.efi")"; then ok "grub (grubx64.efi) is signed by Debian"; else bad "grub (grubx64.efi) is not signed by Debian"; fi
 else
 	bad "no grubx64.efi in the ISO or its EFI image"
 fi
 
 if iso_get "$tmp/vmlinuz" /live/vmlinuz; then
-	if signers "$tmp/vmlinuz" | grep -qi debian; then ok "kernel (live/vmlinuz) is signed by Debian"; else bad "kernel (live/vmlinuz) is not signed by Debian"; fi
+	if grep -qi debian <<<"$(signers "$tmp/vmlinuz")"; then ok "kernel (live/vmlinuz) is signed by Debian"; else bad "kernel (live/vmlinuz) is not signed by Debian"; fi
 else
 	bad "no live/vmlinuz in the ISO"
 fi
@@ -76,6 +77,10 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /usr/share/consolefonts/CyrKoi-Fixed16.psf.gz "console font with half blocks, for the QR code"
 	has /usr/local/bin/pa-vault "vault menu (pa-vault)"
 	has /usr/local/bin/pocketagent-setup "vault tool (pocketagent-setup)"
+	has /usr/local/bin/pa-layout "stick layout (pa-layout)"
+	has /etc/systemd/system/multi-user.target.wants/pocketagent-vault-save.path "reports and refreshed sign-ins saved to the vault as they change"
+	has /etc/systemd/system/pocketagent-vault-save.service "the service that saves them"
+	has /etc/systemd/system/multi-user.target.wants/pocketagent-vault-shutdown.service "the vault saved and locked at shutdown"
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
@@ -119,7 +124,7 @@ fi
 part=$(bash "$ROOT/scripts/mbr-partitions.sh" "$iso" | awk '$2 == "0x0c" { print $3; exit }')
 if [ -n "$part" ]; then
 	img="$iso@@$((part * 512))"
-	if mlabel -i "$img" -s :: 2>/dev/null | grep -q 'POCKETAGENT'; then
+	if grep -q 'POCKETAGENT' <<<"$(mlabel -i "$img" -s :: 2>/dev/null)"; then
 		ok "POCKETAGENT partition (FAT32, label POCKETAGENT)"
 	else
 		bad "the appended FAT32 partition is not labelled POCKETAGENT"
@@ -127,16 +132,44 @@ if [ -n "$part" ]; then
 	mdir -b -i "$img" ::/ >"$tmp/part-root" 2>/dev/null || true
 	mdir -b -i "$img" ::/setup >"$tmp/part-setup" 2>/dev/null || true
 	mdir -b -i "$img" ::/debloat >"$tmp/part-debloat" 2>/dev/null || true
-	if grep -q '/POCKETAGENT.txt$' "$tmp/part-root"; then ok "POCKETAGENT.txt on the partition"; else bad "no POCKETAGENT.txt on the partition"; fi
+	for f in POCKETAGENT.txt AGENTS.md CLAUDE.md GEMINI.md; do
+		if grep -q "/$f\$" "$tmp/part-root"; then ok "$f on the partition"; else bad "no $f on the partition"; fi
+	done
+	skill=.claude/skills/pocketagent-setup/SKILL.md
+	if grep -q '^name: pocketagent-setup$' <<<"$(mtype -i "$img" "::/$skill" 2>/dev/null)"; then
+		ok "setup skill ($skill) on the partition"
+	else
+		bad "no setup skill ($skill) on the partition"
+	fi
 	for f in pocketagent-setup-windows-amd64.exe pocketagent-setup-macos-arm64 pocketagent-setup-macos-amd64 pocketagent-setup-linux-amd64; do
 		if grep -q "/$f\$" "$tmp/part-setup"; then ok "setup/$f on the partition"; else bad "setup/$f missing on the partition"; fi
 	done
 	for f in pocketagent-debloat.ps1 Start-Debloat.cmd README.txt; do
 		if grep -qi "/$f\$" "$tmp/part-debloat"; then ok "debloat/$f on the partition"; else bad "debloat/$f missing on the partition"; fi
 	done
-	if grep -qi '/vault$' "$tmp/part-root"; then bad "the image holds a vault"; else ok "no vault in the image"; fi
+	if grep -qiE '/(vault|reports)$' "$tmp/part-root"; then bad "the image holds a vault or reports"; else ok "no vault and no reports in the image"; fi
 else
 	bad "no POCKETAGENT partition (MBR type 0x0c) after the ISO"
+fi
+
+# 5. Room for the stick layout (decision 0003): POCKETAGENT in MBR slot 3, slot 4 free for
+#    the extended partition, and the whole image inside the first 8 GiB.
+table=$(bash "$ROOT/scripts/mbr-partitions.sh" "$iso")
+if awk '$1 == 3 && $2 == "0x0c" { found = 1 } END { exit !found }' <<<"$table"; then
+	ok "POCKETAGENT is in MBR slot 3"
+else
+	bad "POCKETAGENT is not in MBR slot 3: $(tr '\n' ';' <<<"$table")"
+fi
+if awk '$1 == 4 { used = 1 } END { exit used }' <<<"$table"; then
+	ok "MBR slot 4 is free for the stick layout"
+else
+	bad "MBR slot 4 is used, the stick layout needs it"
+fi
+end=$(awk '{ e = $3 + $4; if (e > m) m = e } END { print m + 0 }' <<<"$table")
+if [ "$end" -le $((8 * 1024 * 1024 * 2)) ]; then
+	ok "the image ends at $((end / 2048)) MiB, inside the first 8 GiB"
+else
+	bad "the image ends at $((end / 2048)) MiB, beyond the 8 GiB the stick layout leaves it"
 fi
 
 if [ "$failed" -ne 0 ]; then
