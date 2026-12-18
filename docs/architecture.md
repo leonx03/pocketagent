@@ -20,6 +20,7 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/bin/pa-layout        prepare the stick's free space (decision 0003)
 setup/                      pocketagent-setup (Go): creates and unlocks the vault, lays out the stick
 stick/                      files for the POCKETAGENT partition (POCKETAGENT.txt)
+debloat/                    the Windows debloat script, also on the POCKETAGENT partition
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
                             install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh),
                             test-layout.sh (the stick layout on a loop device, as root)
@@ -247,6 +248,50 @@ down, delete the decrypted files.
 **Not built yet** (MVP work package 6, the rest): encrypting reports to the vault,
 writing refreshed credential files back, an agent setup skill on the partition, and a
 check on real hardware that Windows and macOS mount the appended partition.
+
+## Debloat an installed Windows
+
+Design and reasons: [decision 0004](decisions/0004-debloat-inside-windows.md).
+
+`debloat/` goes on the `POCKETAGENT` partition as is (`build.sh`; `check-iso.sh` checks it):
+`pocketagent-debloat.ps1`, `Start-Debloat.cmd` (double-click; starts the script in Windows
+PowerShell with `-ExecutionPolicy Bypass` for this run only) and `README.txt`. It runs inside
+Windows, never from the stick's Linux.
+
+1. It restarts itself elevated (UAC) in Windows PowerShell 5.1 when needed.
+2. It checks every item of its list against the PC: `todo`, `done` or `absent` (an app that
+   is not installed, a service that does not exist). Only `todo` items are offered, so a
+   second run offers nothing that is done.
+3. The person switches items by number; `i N` shows every package, registry value and
+   service the item changes, with its value now. Then the plan, and "yes".
+4. A restore point: System Protection on for the system drive (the Windows default), the
+   24-hour limit on restore points lifted for this one call and put back, and a check that a
+   new one exists. No restore point, no changes. `-NoRestorePoint` skips it for a test VM or a
+   Windows Server; the plan says so.
+5. Each item is applied, each change recorded with its value before and after, a failure
+   recorded without stopping the rest. Then every item is checked again.
+6. The log: a transcript and a JSON with every change, in `%ProgramData%\pocketagent\debloat`.
+   Nothing is copied to the stick.
+
+The list (`Get-DebloatCatalog` in the script; `-List` prints it with the state on a PC):
+
+| Group | Items |
+| --- | --- |
+| Apps | Preinstalled Microsoft apps (Clipchamp, News, Weather, Solitaire, Tips, the Microsoft 365 hub, Teams personal, Copilot, ...) and promoted apps of other companies (Spotify, Disney+, TikTok, ...). Removed for every user and from the provisioned image. Media Player, Outlook, To Do, Phone Link, Xbox, Get Help and WhatsApp are off by default. |
+| Ads | Suggestions and recommendations in Start and Settings, silent app installs, lock screen tips, the "finish setting up" screens, File Explorer notices, Bing results in Start search, the Widgets board. |
+| Privacy | Diagnostic data at "required", tailored experiences, advertising ID, activity history, typing data. Recall (Copilot+ PCs) and the DiagTrack service are off by default. |
+
+Never removed (`$ProtectedPackages`, checked by the tests): the Store, App Installer
+(winget), Windows Security, Notepad, Terminal, Calculator, Photos, Paint, Snipping Tool,
+Camera, the Xbox sign-in, frameworks and media codecs. Not done at all: the account (local
+or Microsoft), OneDrive, Edge, drivers, files.
+
+`-Only id,id` offers just those items; `-Yes` (only with `-Only`) skips the questions.
+
+Tests: `debloat/tests/` (Pester 5, with fakes for everything Windows) and
+PSScriptAnalyzer in the CI job `debloat`; the CI job `debloat-windows` runs the script on a
+Windows runner in Windows PowerShell 5.1: `-List`, then registry items twice, and the second
+run must find nothing to do.
 
 ## The stick
 

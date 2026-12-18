@@ -128,9 +128,13 @@ if [ -n "$part" ]; then
 	fi
 	mdir -b -i "$img" ::/ >"$tmp/part-root" 2>/dev/null || true
 	mdir -b -i "$img" ::/setup >"$tmp/part-setup" 2>/dev/null || true
+	mdir -b -i "$img" ::/debloat >"$tmp/part-debloat" 2>/dev/null || true
 	if grep -q '/POCKETAGENT.txt$' "$tmp/part-root"; then ok "POCKETAGENT.txt on the partition"; else bad "no POCKETAGENT.txt on the partition"; fi
 	for f in pocketagent-setup-windows-amd64.exe pocketagent-setup-macos-arm64 pocketagent-setup-macos-amd64 pocketagent-setup-linux-amd64; do
 		if grep -q "/$f\$" "$tmp/part-setup"; then ok "setup/$f on the partition"; else bad "setup/$f missing on the partition"; fi
+	done
+	for f in pocketagent-debloat.ps1 Start-Debloat.cmd README.txt; do
+		if grep -qi "/$f\$" "$tmp/part-debloat"; then ok "debloat/$f on the partition"; else bad "debloat/$f missing on the partition"; fi
 	done
 	if grep -qi '/vault$' "$tmp/part-root"; then bad "the image holds a vault"; else ok "no vault in the image"; fi
 else

@@ -25,6 +25,8 @@ What is on this drive
 ---------------------
 POCKETAGENT.txt   this file
 setup/            pocketagent-setup for Windows, macOS and Linux
+debloat/          tidy up an installed Windows: double-click Start-Debloat.cmd
+                  inside that Windows (see debloat/README.txt)
 vault/            (after setup) the vault: everything in it is encrypted
 
 Lost the stick? Revoke the tokens at each provider (for Claude Code: claude.ai,
