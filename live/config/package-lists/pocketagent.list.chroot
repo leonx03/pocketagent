@@ -68,6 +68,8 @@ xfsprogs
 btrfs-progs
 ntfs-3g
 exfatprogs
+# Splits Windows' install.wim for a FAT32 installer slot (decision 0007)
+wimtools
 cryptsetup
 lvm2
 mdadm

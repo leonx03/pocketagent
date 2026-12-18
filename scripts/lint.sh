@@ -17,6 +17,7 @@ files=(
 	"$inc/usr/local/bin/pa-vault"
 	"$inc/usr/local/bin/pa-vpn"
 	"$inc/usr/local/bin/pa-layout"
+	"$inc/usr/local/bin/pa-installers"
 	"$inc/etc/profile.d/pocketagent.sh"
 	# The hardware workshop (pa-workshop); its Python part is tested below.
 	"$inc/usr/local/sbin/pa-workshop"

@@ -192,6 +192,7 @@ menu() {
 			inventory "Machine inventory: a read-only report"
 			workshop "Hardware workshop: health check, stress tests, specs"
 			layout "Prepare the stick's free space for installers and models"
+			installers "Installers: start Windows, Ubuntu, Debian or Omarchy setup"
 			shell "Open a shell (type 'pocketagent' to come back)"
 			poweroff "Shut down"
 		)
@@ -210,6 +211,7 @@ menu() {
 				pa-layout || true
 				read -r -p "Press Enter to return to the menu. " _
 				;;
+			installers) pa-installers || pause ;;
 			shell)
 				clear
 				echo "Type 'pocketagent' to open the menu again."

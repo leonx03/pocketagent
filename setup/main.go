@@ -30,6 +30,8 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup passwd          change the passphrase
   pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
   pocketagent-setup layout plan     show that layout without changing anything
+  pocketagent-setup installers      put Windows 11, Ubuntu, Debian and Omarchy installers in the slots
+                                    (installers help: every way, with downloads checked)
   pocketagent-setup reports         read the reports from the target machines: decrypts them
                                     into a new folder (or --to DIR) and shows where
   pocketagent-setup reports list    which reports are on the stick; no passphrase needed
@@ -78,6 +80,12 @@ func main() {
 	pauseIfDoubleClicked()
 }
 
+// valueFlags are the flags that take the next argument as their value.
+var valueFlags = map[string]bool{
+	"stick": true, "to": true, "home": true, "from": true, "state": true,
+	"edition": true, "slot": true, "sha256": true, "url": true, "sums": true,
+}
+
 // parseArgs lets flags come before or after the command, as people type them.
 func parseArgs(in []string) []string {
 	var flags, rest []string
@@ -102,12 +110,10 @@ func parseArgs(in []string) []string {
 	return rest
 }
 
+// valueFlag reports whether a is a flag that takes the next argument as its value
+// (not --flag=value, which carries its own).
 func valueFlag(a string) bool {
-	switch strings.TrimLeft(a, "-") {
-	case "stick", "to", "home", "from", "state":
-		return strings.HasPrefix(a, "-")
-	}
-	return false
+	return strings.HasPrefix(a, "-") && !strings.Contains(a, "=") && valueFlags[strings.TrimLeft(a, "-")]
 }
 
 func run(args []string) error {
@@ -160,6 +166,12 @@ func run(args []string) error {
 		return cmdUnlock(v)
 	case "layout":
 		return cmdLayout(stick, args[1:])
+	case "installers":
+		if len(args) > 1 && args[1] == "help" {
+			fmt.Println(installersUsage)
+			return nil
+		}
+		return cmdInstallers(stick, args[1:])
 	case "sync":
 		return cmdSync(v)
 	case "reports":

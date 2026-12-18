@@ -99,6 +99,12 @@ jobs:
         run: |
           sudo apt-get install -y dosfstools exfatprogs
           sudo env "PATH=$PATH" bash scripts/test-layout.sh
+      - name: Test putting installers in the slots
+        # pocketagent-setup installers (decision 0007) on a loop device, with ISOs made
+        # in the test: nothing is downloaded. Needs root.
+        run: |
+          sudo apt-get install -y xorriso wimtools
+          sudo env "PATH=$PATH" bash scripts/test-installers.sh
       - name: Build for Windows, macOS and Linux
         env:
           POCKETAGENT_VERSION_SUFFIX: ${{ github.ref_type != 'tag' && format('.{0}', github.run_number) || '' }}

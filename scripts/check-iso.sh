@@ -78,6 +78,8 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /usr/local/bin/pa-vault "vault menu (pa-vault)"
 	has /usr/local/bin/pocketagent-setup "vault tool (pocketagent-setup)"
 	has /usr/local/bin/pa-layout "stick layout (pa-layout)"
+	has /usr/local/bin/pa-installers "installers menu (pa-installers)"
+	has /usr/bin/wimlib-imagex "wimlib, to split install.wim for a slot (wimtools)"
 	has /etc/systemd/system/multi-user.target.wants/pocketagent-vault-save.path "reports and refreshed sign-ins saved to the vault as they change"
 	has /etc/systemd/system/pocketagent-vault-save.service "the service that saves them"
 	has /etc/systemd/system/multi-user.target.wants/pocketagent-vault-shutdown.service "the vault saved and locked at shutdown"
@@ -135,6 +137,25 @@ if iso_get "$tmp/isolinux.cfg" /isolinux/isolinux.cfg && grep -q '^timeout [1-9]
 	ok "BIOS boot menu (isolinux) starts pocketagent on its own"
 else
 	bad "BIOS boot menu (isolinux/isolinux.cfg, live.cfg): no timeout, or the entries are not filled in"
+fi
+
+# 3b. Installer entries (decision 0007): grub starts a filled slot with its own boot loader.
+if grep -q 'pa_start PA-WINDOWS' "$tmp/grub.cfg" && grep -q 'pa_start PA-LINUX1' "$tmp/grub.cfg" &&
+	grep -q 'chainloader' "$tmp/grub.cfg" && grep -q 'pocketagent.env' "$tmp/grub.cfg"; then
+	ok "UEFI boot menu offers the installers in the stick's slots"
+else
+	bad "UEFI boot menu (boot/grub/grub.cfg) has no installer entries"
+fi
+
+# 3c. No installers in the public image: they belong on the owner's own stick only.
+{
+	xorriso -indev "$iso" -find / -type f 2>/dev/null | tr -d "'"
+	[ -f "$tmp/files" ] && cat "$tmp/files"
+} >"$tmp/all-files"
+if grep -iqE '\.(iso|wim|swm|esd)$|/PA-INSTALLER\.txt$|/bootmgr(\.efi)?$' "$tmp/all-files"; then
+	bad "installer or Windows files in the image: $(grep -iE '\.(iso|wim|swm|esd)$|/PA-INSTALLER\.txt$|/bootmgr(\.efi)?$' "$tmp/all-files" | head -5 | tr '\n' ' ')"
+else
+	ok "no installers or Windows files in the image"
 fi
 
 # 4. The POCKETAGENT partition (decision 0002): FAT32 after the ISO, with pocketagent-setup

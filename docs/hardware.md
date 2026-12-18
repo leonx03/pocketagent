@@ -103,6 +103,24 @@ to `~/work/reports/`; keep them with the results.
 6. **Disk**: `sudo pa-workshop stress disk /dev/nvme0n1 --surface --minutes 5`. Does it find
    the disk's temperature? Afterwards `pa-diskguard status` still shows it read-only.
 
+## Installers (decision 0007)
+
+With the stick laid out (`pocketagent-setup layout`) and the installers on it
+(`pocketagent-setup installers` at home), on each machine with Secure Boot on:
+
+1. pocketagent's boot menu lists "Install: ..." for each slot. Pick each one: Windows Setup,
+   Ubuntu's and Debian's installers start; stop each before it changes anything. Omarchy's
+   entry says it needs Secure Boot off and does not start.
+2. In the running menu, "Installers", "Start an installer": the machine restarts and the
+   boot menu has the installer preselected. Restart once more: pocketagent starts as
+   normal (the choice was used once).
+3. The firmware's boot menu (F11, F12, F8 or Esc): are the `PA-WINDOWS` and `PA-LINUX`
+   partitions listed? Do they start?
+4. Debian's installer: does it find its packages (the "CD-ROM") on the slot?
+5. Windows: `pocketagent-setup installers` prints which CA signs its boot manager. Does
+   Setup get past "Where do you want to install Windows?" with the split `install.swm`?
+6. Only if you decide to: Secure Boot off, Omarchy's installer starts; Secure Boot back on.
+
 ## Results
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |
