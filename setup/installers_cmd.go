@@ -616,7 +616,11 @@ func (in *installRun) writeSlot(inst Installer, rel Release, iso string) error {
 	if split {
 		wim, _ := lookupFold(files, "sources/install.wim")
 		fmt.Fprintln(in.out, "Splitting install.wim into parts under 4 GiB (several minutes)...")
-		dst := filepath.Join(slot.Dir, "sources", "install.swm")
+		dst := filepath.Join(slot.Dir, filepath.FromSlash(path.Dir(wim)), "install.swm")
+		// install.wim may be the only file in sources/, so the copy made no folder.
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
 		if err := splitWIM(filepath.Join(src, filepath.FromSlash(wim)), dst); err != nil {
 			return err
 		}
