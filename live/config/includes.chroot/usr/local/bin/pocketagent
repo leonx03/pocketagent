@@ -16,6 +16,8 @@ DISKGUARD=/usr/local/sbin/pa-diskguard
 INVENTORY=/usr/local/sbin/pa-inventory
 VAULT=/usr/local/bin/pa-vault
 MODEL=/usr/local/bin/pa-model
+# Draws the menu (setup/menu, Go); without it, or when it cannot draw, whiptail does.
+PAMENU=/usr/local/bin/pa-menu
 
 secure_boot() {
 	local s
@@ -157,9 +159,10 @@ show_inventory() {
 }
 
 # The hardware workshop (pa-workshop): pick a check, run it, show where the report went.
+# With a check as the argument (from the menu's Workshop pane) it runs that one.
 workshop() {
-	local choice
-	choice=$(whiptail --title "Hardware workshop" --notags --menu \
+	local choice=${1:-}
+	[ -n "$choice" ] || choice=$(whiptail --title "Hardware workshop" --notags --menu \
 		"Each test writes a report to ~/work/reports. Stress tests stop at their time or temperature limit; Ctrl+C stops them sooner." \
 		18 72 7 \
 		health "Health check: a verdict per part (good, watch, replace)" \
@@ -184,56 +187,180 @@ show_status() {
 	if [ -f "$INFO" ]; then cat "$INFO"; fi
 }
 
+# One field of a menu line: no "|" and no line breaks.
+field() {
+	local s=${1//|//}
+	printf '%s' "${s//$'\n'/ }"
+}
+
+# The menu as pa-menu reads it (setup/menu/spec.go): the status bar, the items on the left
+# and, for each, the text and actions of its pane. The whiptail fallback reads it too.
+# $1: show "Skip" next to "Unlock" (the first menu after boot); $2: the id to select.
+menu_spec() {
+	local first=$1 focus=$2
+	local sb net disks vault model remote vpn level line cmd label name provider signin signin_level
+	local -a agents=()
+	sb=$(secure_boot)
+	net=$(network)
+	disks=$("$DISKGUARD" status --short 2>/dev/null || echo unknown)
+	vault=$("$VAULT" status --short 2>/dev/null || echo unknown)
+	model=$("$MODEL" status --short 2>/dev/null || echo unknown)
+	remote=$(pa-remote-help status --short 2>/dev/null || echo unknown)
+	vpn=$(pa-vpn status --short 2>/dev/null || echo unknown)
+	mapfile -t agents < <(installed_agents)
+
+	echo "title|pocketagent $("$PAMENU" --version 2>/dev/null || true)"
+	case $sb in on) level=ok ;; off) level=bad ;; *) level=warn ;; esac
+	echo "status|Secure Boot|$(field "$sb")|$level"
+	case $net in online) level=ok ;; offline) level=bad ;; *) level=warn ;; esac
+	echo "status|Network|$(field "$net")|$level"
+	case $disks in *", 0 writable") level=ok ;; *) level=warn ;; esac
+	echo "status|Disks|$(field "$disks")|$level"
+	case $vault in unlocked*) level=ok ;; locked*) level=warn ;; *) level=info ;; esac
+	echo "status|Vault|$(field "$vault")|$level"
+	[ "$remote" = off ] || echo "status|Remote help|$(field "$remote")|warn"
+	[ "$vpn" = "Mullvad off, Tailscale off" ] || echo "status|VPN|$(field "$vpn")|info"
+
+	# The agents, each its own item: Enter starts it.
+	for line in "${agents[@]}"; do
+		IFS='|' read -r cmd _ label <<<"$line"
+		name=${label%% (*}
+		provider=${label#"$name"}
+		provider=${provider# (}
+		provider=${provider%)}
+		if [[ $vault == unlocked*"$cmd"* ]]; then
+			signin="from the vault" signin_level=ok
+		else
+			signin="by QR code: F11" signin_level=info
+		fi
+		echo "item|$cmd|$(field "$name")|$(field "$provider")"
+		echo "text|Starts $(field "$name") in ~/work, in tmux. The rules it follows are in $RULES."
+		echo "text|"
+		echo "text|The machine's disks stay read-only until you allow one: Alt+F2 opens a second console, where sudo pa-diskguard allow /dev/DISK does that."
+		echo "card|Sign-in|$signin|$signin_level"
+		case $net in online) level=ok ;; offline) level=bad ;; *) level=warn ;; esac
+		echo "card|Network|$(field "$net")|$level"
+		case $disks in *", 0 writable") level=ok ;; *) level=warn ;; esac
+		echo "card|Disks|$(field "$disks")|$level"
+	done
+
+	echo "item||Local model|$(field "$model")"
+	echo "text|A model on this machine's graphics card (llama.cpp, Vulkan): offline, no sign-in. The list advises per model: fits, tight or too big for this card."
+	echo "card|Now|$(field "$model")|$([ "$model" = off ] && echo info || echo ok)"
+	echo "action|local|Pick, load or stop a model|advice for this card"
+	if "$MODEL" running 2>/dev/null; then
+		for line in "${agents[@]}"; do
+			IFS='|' read -r cmd _ label <<<"$line"
+			case $cmd in opencode | codex) echo "action|$cmd@local|$(field "${label%% (*}") with the local model|no sign-in" ;; esac
+		done
+	fi
+
+	echo "item||Install an OS|Windows, Ubuntu, Debian, Omarchy"
+	echo "text|Installers put on this stick at home, checked by checksum. Writing to the machine's disk needs your OK in the disk guard first."
+	echo "action|installers|Installers|start one, download one, or find one"
+	echo "action|layout|Prepare the stick's free space|once per stick"
+
+	echo "item||Workshop|health check and stress tests"
+	echo "text|Each test writes a report to ~/work/reports. Stress tests stop at their time or temperature limit; Ctrl+C stops them sooner."
+	echo "text|"
+	echo "text|Disks are tested read-only, from a shell: sudo pa-workshop stress disk DISK."
+	echo "action|workshop:health|Health check|a verdict per part"
+	echo "action|workshop:specs|Specs|links and memory, next to the spec sheet"
+	echo "action|workshop:cpu|CPU stress test|10 minutes"
+	echo "action|workshop:memory|Memory stress test|30 minutes"
+	echo "action|workshop:gpu|Graphics card stress test|10 minutes"
+
+	echo "item||Debloat Windows|fresh install or installed"
+	echo "text|An installed Windows: start Windows, open the POCKETAGENT drive, folder debloat, and double-click Start-Debloat.cmd. It shows the list first, asks, and makes a restore point."
+	echo "text|"
+	echo "text|A fresh Windows: at home, pocketagent-setup windows writes the answer file for the Windows installer on this stick. You tick what happens."
+
+	echo "item||Vault|$(field "$vault")"
+	echo "text|Your sign-ins, encrypted on this stick. Unlocked, they live in RAM until you lock or shut down."
+	case $vault in
+		locked*)
+			echo "action|vault:unlock|Unlock|type the passphrase: six words"
+			[ -z "$first" ] || echo "action|vault:skip|Skip|sign in by QR code instead"
+			;;
+		unlocked*) echo "action|vault:lock|Lock|save sign-ins and reports, then wipe them from RAM" ;;
+	esac
+	echo "action|vault|More|set up, add a sign-in, or check"
+
+	echo "item||System|network, disks, remote help, VPN"
+	echo "action|network|Network|Wi-Fi or cable, now $(field "$net")"
+	echo "action|disks|Disks|the disks and the disk guard"
+	echo "action|inventory|Machine inventory|a read-only report"
+	echo "action|remote|Remote help over SSH|$(field "$remote")"
+	echo "action|vpn|VPN|$(field "$vpn")"
+	echo "action|shell|Open a shell|type pocketagent to come back"
+
+	echo "item|poweroff|Shut down|locks the vault first"
+	echo "focus|$focus"
+}
+
+# The same menu in whiptail, for when pa-menu cannot draw: one flat list.
+pick_whiptail() {
+	local spec=$1 focus=$2 kind id label hint group=
+	local -a items=()
+	while IFS='|' read -r kind id label hint; do
+		case $kind in
+			item)
+				group=$label
+				[ -z "$id" ] || items+=("$id" "$label${hint:+: $hint}")
+				;;
+			action) items+=("$id" "$group: $label") ;;
+		esac
+	done <"$spec"
+	whiptail --title "pocketagent" --notags --default-item "$focus" --menu "$(status_text)" 24 72 12 \
+		"${items[@]}" 3>&1 1>&2 2>&3
+}
+
+# Print the chosen id. Fails when the person leaves the menu (to the shell).
+pick() {
+	local spec=$1 focus=$2 id rc=0
+	if [ -x "$PAMENU" ]; then
+		id=$("$PAMENU" "$spec") || rc=$?
+		case $rc in
+			0) echo "$id" && return 0 ;;
+			1) return 1 ;;
+		esac
+		# 2 or 3: pa-menu cannot draw here; whiptail can.
+	fi
+	pick_whiptail "$spec" "$focus"
+}
+
 menu() {
-	local items choice cmd label
+	local choice focus='' first=1 spec
+	spec=$(mktemp "${TMPDIR:-/tmp}/pocketagent-menu.XXXXXX")
+	trap 'rm -f "$spec"' EXIT
 	# Right after boot NetworkManager may still be bringing up a cable. Wait for its start-up
 	# (quick when there is nothing to connect), so the first status is right.
 	nm-online -s -q -t 15 2>/dev/null || true
-	# A stick with a locked vault: offer to unlock it once, before the first agent starts.
-	case $("$VAULT" status --short 2>/dev/null) in
-		locked*)
-			if whiptail --title pocketagent --yesno \
-				"This stick has a vault with your sign-ins.\n\nUnlock it now? You type its passphrase next." 11 64; then
-				clear
-				"$VAULT" unlock || pause
-			fi
-			;;
-	esac
+	# A stick with a locked vault: the menu opens on "Unlock", before the first agent starts.
+	case $("$VAULT" status --short 2>/dev/null) in locked*) focus=vault:unlock ;; esac
 	while true; do
-		items=()
-		while IFS='|' read -r cmd _ label; do
-			items+=("$cmd" "$label")
-		done < <(installed_agents)
-		# With a local model loaded, the agents that can use it get a second entry.
-		if "$MODEL" running 2>/dev/null; then
-			while IFS='|' read -r cmd _ label; do
-				case $cmd in opencode | codex) items+=("$cmd@local" "${label%% (*}, with the local model") ;; esac
-			done < <(installed_agents)
-		fi
-		items+=(
-			network "Connect to Wi-Fi or check the network"
-			vault "Vault: unlock, lock or set up your sign-ins"
-			remote "Remote help over SSH: let a helper log in, or stop it"
-			vpn "VPN: Mullvad or Tailscale on or off"
-			disks "Show the disks and the disk guard"
-			inventory "Machine inventory: a read-only report"
-			workshop "Hardware workshop: health check, stress tests, specs"
-			local "Local model on this machine's graphics card: pick, load, stop"
-			layout "Prepare the stick's free space for installers and models"
-			installers "Installers: start Windows, Ubuntu, Debian or Omarchy setup"
-			shell "Open a shell (type 'pocketagent' to come back)"
-			poweroff "Shut down"
-		)
-		choice=$(whiptail --title "pocketagent" --notags --menu "$(status_text)" 24 72 12 \
-			"${items[@]}" 3>&1 1>&2 2>&3) || choice=shell
+		menu_spec "$first" "$focus" >"$spec"
+		first=
+		choice=$(pick "$spec" "$focus") || choice=shell
+		focus=$choice
 		case $choice in
 			network) nmtui ;;
 			vault) "$VAULT" ;;
+			vault:unlock)
+				clear
+				"$VAULT" unlock || pause
+				focus=
+				;;
+			vault:lock)
+				clear
+				"$VAULT" lock || pause
+				;;
+			vault:skip) focus= ;;
 			remote) pa-remote-help ;;
 			vpn) pa-vpn ;;
 			disks) show_disks ;;
 			inventory) show_inventory ;;
-			workshop) workshop ;;
+			workshop:*) workshop "${choice#workshop:}" ;;
 			local) "$MODEL" || pause ;;
 			*@local) launch "${choice%@local}" local ;;
 			layout)
