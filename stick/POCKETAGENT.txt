@@ -6,7 +6,7 @@ your sign-ins, and the program that sets it up.
 
 Set up the vault on your own computer
 -------------------------------------
-Windows:  open the folder setup and double-click pocketagent-setup.exe
+Windows:  open the folder setup and double-click pocketagent-setup-windows-amd64.exe
 macOS:    in Terminal:  /Volumes/POCKETAGENT/setup/pocketagent-setup-macos-arm64
           (an Intel Mac: pocketagent-setup-macos-amd64)
 Linux:    in a terminal: /path/to/POCKETAGENT/setup/pocketagent-setup-linux-amd64
@@ -14,6 +14,11 @@ Linux:    in a terminal: /path/to/POCKETAGENT/setup/pocketagent-setup-linux-amd6
 It creates the vault with a passphrase of six random words, shown once: write it
 down or keep it in your password manager. Then it stores your Claude Code token
 (from `claude setup-token`). Run it with `help` for the other commands.
+
+Or let an agent guide you: open this drive in Claude Code (or Codex, Gemini CLI,
+opencode) and ask it to set up the stick. It follows .claude/skills/pocketagent-setup;
+you still type the passphrase and tokens into pocketagent-setup yourself, never into
+the agent.
 
 A fresh Windows from the stick, debloated: run `pocketagent-setup windows` and tick
 what it should do. It writes autounattend.xml to the PA-WINDOWS drive; nothing is
@@ -23,7 +28,15 @@ On the target machine
 ---------------------
 Boot from the stick. The menu asks to unlock the vault: type the passphrase, and
 the agents start signed in. The decrypted sign-ins stay in RAM only and are gone
-when you lock the vault or shut down.
+when you lock the vault or shut down. A sign-in an agent refreshes there is saved
+back to the vault, encrypted, and so are the reports it writes.
+
+Reading the reports at home
+---------------------------
+Start pocketagent-setup as for the setup (on Windows: double-click it). When the stick
+carries reports, it offers to read them: it asks the passphrase, decrypts them into a
+new folder and opens it. Delete that folder when you are done. Or run it with
+`reports` (just the list: `reports list`).
 
 What is on this drive
 ---------------------
@@ -31,7 +44,9 @@ POCKETAGENT.txt   this file
 setup/            pocketagent-setup for Windows, macOS and Linux
 debloat/          tidy up an installed Windows: double-click Start-Debloat.cmd
                   inside that Windows (see debloat/README.txt)
+AGENTS.md, .claude/  instructions for an agent that helps you set up the stick
 vault/            (after setup) the vault: everything in it is encrypted
+reports/          (after use) reports from the machines, each one encrypted
 
 Lost the stick? Revoke the tokens at each provider (for Claude Code: claude.ai,
 Settings). Forgot the passphrase? The vault cannot be opened; set up a new one.

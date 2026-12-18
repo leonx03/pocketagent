@@ -83,6 +83,44 @@ on a real PC. Take a VM checkpoint first, so you can run it again from scratch.
 
 Note the Windows edition and version (`winver`) in the table below.
 
+## The hardware workshop
+
+On a machine where the stick boots (package F, `pa-workshop`). Each step writes a report
+to `~/work/reports/`; keep them with the results.
+
+1. **Health check**: `sudo pa-workshop health` with the network up. Is every disk listed
+   (not the stick), are there temperatures, and does "Firmware updates" show an answer from
+   fwupd? On a Windows machine: is "Windows event log" read? Then `--offline` once.
+2. **Specs**: `sudo pa-workshop specs`. Do the PCIe and memory tables match the machine?
+   Then write the spec sheet's values to a file and run `--expect FILE`.
+3. **CPU**: `sudo pa-workshop stress cpu --minutes 5`. Does it find the CPU's sensor? Does
+   Ctrl+C stop it and still write a report?
+4. **Memory**: `sudo pa-workshop stress memory --minutes 10`.
+5. **Graphics card**: `sudo pa-workshop stress gpu --minutes 3`, from the menu's shell on the
+   first console. Does the screen show the test and come back after it? On a machine with
+   two GPUs, also `--gpu SLOT` with the slot from `lspci -D`. Untested so far, NVIDIA
+   (NVK) most of all.
+6. **Disk**: `sudo pa-workshop stress disk /dev/nvme0n1 --surface --minutes 5`. Does it find
+   the disk's temperature? Afterwards `pa-diskguard status` still shows it read-only.
+
+## Installers (decision 0007)
+
+With the stick laid out (`pocketagent-setup layout`) and the installers on it
+(`pocketagent-setup installers` at home), on each machine with Secure Boot on:
+
+1. pocketagent's boot menu lists "Install: ..." for each slot. Pick each one: Windows Setup,
+   Ubuntu's and Debian's installers start; stop each before it changes anything. Omarchy's
+   entry says it needs Secure Boot off and does not start.
+2. In the running menu, "Installers", "Start an installer": the machine restarts and the
+   boot menu has the installer preselected. Restart once more: pocketagent starts as
+   normal (the choice was used once).
+3. The firmware's boot menu (F11, F12, F8 or Esc): are the `PA-WINDOWS` and `PA-LINUX`
+   partitions listed? Do they start?
+4. Debian's installer: does it find its packages (the "CD-ROM") on the slot?
+5. Windows: `pocketagent-setup installers` prints which CA signs its boot manager. Does
+   Setup get past "Where do you want to install Windows?" with the split `install.swm`?
+6. Only if you decide to: Secure Boot off, Omarchy's installer starts; Secure Boot back on.
+
 ## A fresh Windows from the stick
 
 For `pocketagent-setup windows` ([decision 0009](decisions/0009-fresh-windows-answer-file.md)).

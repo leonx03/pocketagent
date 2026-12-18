@@ -76,8 +76,44 @@ errors), **stop writing to it entirely** and say so. Copying data off it comes f
 - No lasting changes to the installed system beyond the task. Name any setting you would
   change and let the person decide.
 
+## Hardware workshop
+
+When the task is about the hardware (slow, crashes, hot, worth repairing), use
+`sudo pa-workshop` rather than your own tests:
+
+- `sudo pa-workshop health`: a verdict per part (good, watch, replace) with the reason.
+- `sudo pa-workshop specs`: links and memory; with `--expect FILE` also against the maker's
+  spec sheet. You may look the sheet up online and write that file; show the person the source.
+- `sudo pa-workshop stress cpu|memory|gpu|disk DISK`: each stops at a time and a temperature
+  limit. Tell the person before you start one: the machine gets loud and hot, and the
+  graphics test takes over the screen. Disk tests only read.
+
+Never run a write test on a disk of the machine (`badblocks -w` or `-n`, `fio` without
+`--readonly`), and do not test a disk SMART calls failing: copy its data off first.
+
 ## Reports
 
 End every task with a short report in `~/work/reports/YYYY-MM-DD-<topic>.md`: the machine
 (model, serial if relevant), the disks, what you found, what you changed with the exact
 commands, and what is left for the person to do.
+
+## Installers
+
+The stick can carry installers for Windows 11, Ubuntu, Debian and Omarchy (menu:
+"Installers", or `pa-installers status`). Installing an operating system erases or changes a
+disk of the machine: never suggest it as a fix before the person has a backup and has said
+so, and never start one yourself.
+
+If the person wants an installer that is not on the stick, or a newer version:
+
+1. Find the project's own download page, the ISO's `https://` link and the checksum the
+   project publishes (a `SHA256SUMS` file or a SHA-256 on the page). Prefer the project's
+   own domain over mirrors and download sites.
+2. Show the person all three with where you found them, and whether the project signs its
+   checksums.
+3. The person runs `pa-installers add NAME --url URL --sha256 HASH` (or `--sums URL`) in a
+   shell and confirms the source by typing its host name. You do not run it; it refuses to
+   run without a person at a terminal.
+
+An installer that needs Secure Boot off is marked so. Never advise switching Secure Boot off
+to make one start: say what it needs, and the person decides.
