@@ -22,6 +22,8 @@ systemctl enable pocketagent-diskguard.service
 # so no two sticks or boots share them: each boot makes its own (live-config does at
 # boot, pa-remote-help runs ssh-keygen -A in case).
 chmod 0755 /usr/local/bin/pa-remote-help
+# VPN (decision 0005): Mullvad and Tailscale, off at boot; the menu's pa-vpn turns them on.
+chmod 0755 /usr/local/bin/pa-vpn
 chmod 0644 /etc/ssh/sshd_config.d/pocketagent.conf
 systemctl disable ssh.service ssh.socket
 rm -f /etc/ssh/ssh_host_*

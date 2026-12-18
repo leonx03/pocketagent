@@ -2,7 +2,7 @@
 # pocketagent: the start menu on the stick. Get online, check the disks, pick an agent.
 #
 #   pocketagent           open the menu
-#   pocketagent status    print Secure Boot, network, disk guard, remote help, vault and agent versions
+#   pocketagent status    print Secure Boot, network, disk guard, remote help, vault, VPN and agent versions
 #   pocketagent --help    this text
 set -uo pipefail
 
@@ -47,6 +47,7 @@ status_text() {
 	printf 'Disk guard:  %s\n' "$("$DISKGUARD" status --short 2>/dev/null || echo unknown)"
 	printf 'Remote help: %s\n' "$(pa-remote-help status --short 2>/dev/null || echo unknown)"
 	printf 'Vault:       %s\n' "$("$VAULT" status --short 2>/dev/null || echo unknown)"
+	printf 'VPN:         %s\n' "$(pa-vpn status --short 2>/dev/null || echo unknown)"
 }
 
 # Lines "command|package|label" for every agent that is actually installed.
@@ -164,6 +165,7 @@ menu() {
 			network "Connect to Wi-Fi or check the network"
 			vault "Vault: unlock, lock or set up your sign-ins"
 			remote "Remote help over SSH: let a helper log in, or stop it"
+			vpn "VPN: Mullvad or Tailscale on or off"
 			disks "Show the disks and the disk guard"
 			inventory "Machine inventory: a read-only report"
 			shell "Open a shell (type 'pocketagent' to come back)"
@@ -175,6 +177,7 @@ menu() {
 			network) nmtui ;;
 			vault) "$VAULT" ;;
 			remote) pa-remote-help ;;
+			vpn) pa-vpn ;;
 			disks) show_disks ;;
 			inventory) show_inventory ;;
 			shell)
@@ -184,6 +187,7 @@ menu() {
 				;;
 			poweroff)
 				"$VAULT" lock >/dev/null 2>&1 || true
+				pa-vpn off >/dev/null 2>&1 || true
 				sudo systemctl poweroff
 				;;
 			*) launch "$choice" ;;
