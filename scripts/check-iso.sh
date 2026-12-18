@@ -174,8 +174,9 @@ fi
 
 # 3a. Entries for a machine that does not reach the menu: messages on screen, basic graphics.
 if grep -q 'systemd.show_status=1' "$tmp/grub.cfg" && grep -q 'nomodeset' "$tmp/grub.cfg" &&
+	grep -q 'pocketagent.bootlog' "$tmp/grub.cfg" && grep -q 'pocketagent.bootlog' "$tmp/live.cfg" &&
 	grep -q 'systemd.show_status=1' "$tmp/live.cfg" && grep -q 'nomodeset' "$tmp/live.cfg"; then
-	ok "boot menus have \"show boot messages\" and \"basic graphics\""
+	ok "boot menus have \"show boot messages\", \"save boot messages\" and \"basic graphics\""
 else
 	bad "boot menus lack \"show boot messages\" or \"basic graphics\""
 fi

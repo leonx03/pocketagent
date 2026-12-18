@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# pa-bootlog: save this boot's messages to the stick, for a machine whose screen stays black.
+# Runs from pocketagent-bootlog.service when the boot entry "save boot messages to the
+# stick" was picked (pocketagent.bootlog on the kernel command line). A minute after boot
+# it writes logs/boot-DATE.txt on the POCKETAGENT partition; read it on any computer.
+# It holds the kernel's and systemd's messages and the graphics hardware: no keys, no
+# sign-ins, nothing from the machine's own disks.
+set -uo pipefail
+
+LABEL=POCKETAGENT
+MNT=/run/pocketagent/bootlog
+
+# The POCKETAGENT partition on the disk the live system booted from, as pa-vault finds it.
+partition() {
+	local src disk
+	src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null) || return 0
+	[ -b "$src" ] || return 0
+	disk=$(lsblk -dno PKNAME "$src" 2>/dev/null || true)
+	if [ -n "$disk" ]; then disk=/dev/$disk; else disk=$src; fi
+	lsblk -rno PATH,FSTYPE,LABEL "$disk" 2>/dev/null | awk -v l="$LABEL" '$2 == "vfat" && $3 == l { print $1; exit }'
+}
+
+report() {
+	echo "# pocketagent boot log, $(date -Is)"
+	echo
+	echo "## Build"; cat /etc/pocketagent/build-info 2>/dev/null; uname -a
+	echo; echo "## Kernel command line"; cat /proc/cmdline
+	echo; echo "## Graphics"; lspci -nnk 2>/dev/null | grep -A3 -Ei 'vga|display|3d controller'
+	echo; echo "## DRM connectors"
+	for c in /sys/class/drm/card*-*; do
+		[ -e "$c/status" ] && echo "${c##*/}: $(cat "$c/status") $(head -n1 "$c/modes" 2>/dev/null)"
+	done
+	echo; echo "## Failed units"; systemctl --failed --no-pager --no-legend
+	echo; echo "## Kernel messages"; journalctl -b -k --no-pager -o short-monotonic
+	echo; echo "## Warnings and errors from everything else"; journalctl -b -p warning --no-pager -o short-monotonic
+}
+
+sleep "${1:-60}"
+part=$(partition)
+[ -n "$part" ] || { echo "pa-bootlog: no POCKETAGENT partition found" >&2; exit 1; }
+mkdir -p "$MNT"
+mount -t vfat -o flush "$part" "$MNT" || exit 1
+mkdir -p "$MNT/logs"
+file="$MNT/logs/boot-$(date +%Y%m%d-%H%M%S).txt"
+report >"$file" 2>&1
+umount "$MNT"
+sync
+echo "pa-bootlog: saved ${file#"$MNT"/} to the stick"

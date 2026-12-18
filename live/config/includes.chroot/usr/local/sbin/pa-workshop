@@ -7,7 +7,8 @@
 #   sudo pa-workshop stress cpu [OPTIONS]        stress-ng on every core (10 min)
 #   sudo pa-workshop stress memory [OPTIONS]     memtester on the free memory (30 min)
 #   sudo pa-workshop stress gpu [OPTIONS]        Vulkan load with vkmark (10 min)
-#   sudo pa-workshop stress disk DISK [OPTIONS]  read speed; --surface: read every block (60 min)
+#   sudo pa-workshop stress disk [DISK] [OPTIONS]  read speed; --surface: read every block (60 min);
+#                                    without DISK, at a terminal: pick one from a list
 #   pa-workshop --help                           this text
 #
 # Stress options: --minutes N, --max-temp C, --allow-no-sensor (no sensor: time limit only),
@@ -25,7 +26,7 @@ SMART_TIMEOUT=20
 EVTX_DAYS=30
 
 die() { echo "pa-workshop: $*" >&2; exit 1; }
-usage() { sed -n '2,20s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,19s/^# \{0,1\}//p' "$0"; }
 say() { echo "pa-workshop: $*" >&2; }
 
 # run SECONDS FILE COMMAND...: a command with a time limit, output to FILE, errors to
@@ -238,6 +239,22 @@ cmd_specs() {
 	deliver "$(date +%F)-specs.md" "$tmp/report.md"
 }
 
+# No disk named: at a terminal, pick one of the machine's disks (never the stick) from a list.
+pick_disk() {
+	local items=() name type size model stick_disk
+	{ [ -t 0 ] && [ -t 2 ]; } || die "name the disk: sudo pa-workshop stress disk /dev/sda"
+	stick_disk=$(stick)
+	while read -r name type size model; do
+		[ "$type" = disk ] || continue
+		case $name in /dev/loop* | /dev/zram* | /dev/ram* | /dev/sr*) continue ;; esac
+		[ "$name" != "$stick_disk" ] || continue
+		items+=("$name" "$size ${model:-}")
+	done < <(lsblk -dnpo NAME,TYPE,SIZE,MODEL 2>/dev/null)
+	[ "${#items[@]}" -gt 0 ] || die "no disks of this machine found (the stick is never tested)"
+	whiptail --title "Hardware workshop: disk test" --menu \
+		"Which disk? It is only read, and it stays read-only." 16 72 6 "${items[@]}" 3>&1 1>&2 2>&3
+}
+
 cmd_stress() {
 	local part=${1:-} disk="" name rc=0
 	[ -n "$part" ] || { usage >&2; exit 2; }
@@ -246,7 +263,10 @@ cmd_stress() {
 		cpu | memory | gpu) ;;
 		disk)
 			disk=${1:-}
-			case $disk in /dev/*) shift ;; *) die "name the disk: sudo pa-workshop stress disk /dev/sda" ;; esac
+			case $disk in
+				/dev/*) shift ;;
+				*) disk=$(pick_disk) || exit 0 ;;
+			esac
 			[ -b "$disk" ] || die "$disk is not a block device"
 			[ "$(lsblk -dn -o TYPE "$disk" 2>/dev/null)" = disk ] || die "$disk is not a whole disk"
 			stick >"$tmp/stick"
