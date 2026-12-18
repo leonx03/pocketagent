@@ -7,6 +7,18 @@ label live-@FLAVOUR@
 	initrd @INITRD@
 	append @APPEND_LIVE@
 
+label live-@FLAVOUR@-verbose
+	menu label pocketagent (show boot ^messages)
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE@ loglevel=6 systemd.show_status=1
+
+label live-@FLAVOUR@-nomodeset
+	menu label pocketagent (^basic graphics)
+	linux @LINUX@
+	initrd @INITRD@
+	append @APPEND_LIVE@ nomodeset
+
 label live-@FLAVOUR@-failsafe
 	menu label pocketagent (^fail-safe mode)
 	linux @LINUX@

@@ -172,6 +172,14 @@ else
 	bad "BIOS boot menu (isolinux/isolinux.cfg, live.cfg): no timeout, or the entries are not filled in"
 fi
 
+# 3a. Entries for a machine that does not reach the menu: messages on screen, basic graphics.
+if grep -q 'systemd.show_status=1' "$tmp/grub.cfg" && grep -q 'nomodeset' "$tmp/grub.cfg" &&
+	grep -q 'systemd.show_status=1' "$tmp/live.cfg" && grep -q 'nomodeset' "$tmp/live.cfg"; then
+	ok "boot menus have \"show boot messages\" and \"basic graphics\""
+else
+	bad "boot menus lack \"show boot messages\" or \"basic graphics\""
+fi
+
 # 3b. Installer entries (decision 0007): grub starts a filled slot with its own boot loader.
 if grep -q 'pa_start PA-WINDOWS' "$tmp/grub.cfg" && grep -q 'pa_start PA-LINUX1' "$tmp/grub.cfg" &&
 	grep -q 'chainloader' "$tmp/grub.cfg" && grep -q 'pocketagent.env' "$tmp/grub.cfg"; then
