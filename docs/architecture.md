@@ -18,11 +18,14 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/bin/pa-remote-help   remote help over SSH
     usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up
     usr/local/bin/pa-layout        prepare the stick's free space (decision 0003)
-setup/                      pocketagent-setup (Go): creates and unlocks the vault, lays out the stick
+    usr/local/bin/pa-installers    start or download an installer in the stick's slots (decision 0007)
+setup/                      pocketagent-setup (Go): creates and unlocks the vault, lays out the stick,
+                            puts installers in the slots (setup/keys: the projects' public signing keys)
 stick/                      files for the POCKETAGENT partition (POCKETAGENT.txt)
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
                             install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh),
-                            test-layout.sh (the stick layout on a loop device, as root)
+                            test-layout.sh (the stick layout on a loop device, as root),
+                            test-installers.sh (installers in the slots, same)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -283,6 +286,27 @@ vault in memory, and afterwards checks that slots 1 to 3 and the vault are uncha
 partitions at 8 GiB are untouched. `pocketagent-setup layout` finds them and puts slot 4
 back without formatting anything.
 
-Not built yet: filling the slots (installers, work package C) and `models/` (local
-models, work package D); persistence for `~/work` (roadmap M2), later a file on `PA-DATA`
+Not built yet: `models/` (local models, work package D); persistence for `~/work` (roadmap M2), later a file on `PA-DATA`
 or a slot of its own.
+
+## Installers
+
+Design and reasons: [decision 0007](decisions/0007-installers.md). No installer is in the
+image; `pocketagent-setup installers` puts them on your own stick, at home or from the
+stick's menu ("Installers", `pa-installers`) over the machine's network:
+
+| Installer | Slot | Source and check | Secure Boot |
+| --- | --- | --- | --- |
+| Windows 11 | `PA-WINDOWS` | you download the ISO from Microsoft in your language; the tool checks the SHA-256 from that page | on: Microsoft's boot manager |
+| Ubuntu LTS | a `PA-LINUX` slot | releases.ubuntu.com, `SHA256SUMS` signed by Ubuntu's CD image key | on: Ubuntu's shim |
+| Debian stable | a `PA-LINUX` slot | cdimage.debian.org, `SHA256SUMS` signed by a Debian CD key | on: Debian's shim |
+| Omarchy | a `PA-LINUX` slot | iso.omarchy.org, `.sha256` and the ISO's signature by the Omarchy key | **off**: the menu says so, you decide |
+| anything else | a `PA-LINUX` slot | `installers add NAME --url URL --sha256 HASH`; you confirm the source | as its boot loader is signed |
+
+The ISO stays in `PA-DATA/isos/` with its checksum, signature and source; its files are
+copied into the slot (Windows' `install.wim` split under 4 GiB), and the slot's boot
+loader's signature decides whether it is marked "needs Secure Boot off". pocketagent's grub
+menu lists every filled slot as "Install: ..." and chainloads its own boot loader, which
+the firmware checks; "Start an installer" in the running menu restarts into one through a
+one-time choice on the `POCKETAGENT` partition. Nothing on the machine changes until you
+tell the installer to install.
