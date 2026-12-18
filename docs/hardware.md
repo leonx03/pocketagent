@@ -63,6 +63,26 @@ and stop it: that removes your keys and ends open sessions. A reboot ends it too
 If you cannot reach the address, check that no VPN on your computer routes the same
 network range elsewhere (Tailscale with a subnet route for `192.168.1.0/24`, for example).
 
+## Debloat an installed Windows
+
+For `debloat/pocketagent-debloat.ps1` ([decision 0004](decisions/0004-debloat-inside-windows.md)).
+First in a Windows 11 VM (Hyper-V or VirtualBox, a fresh install from Microsoft's ISO), then
+on a real PC. Take a VM checkpoint first, so you can run it again from scratch.
+
+1. In Windows, open the `POCKETAGENT` drive, folder `debloat`, double-click
+   `Start-Debloat.cmd`. UAC asks; say yes. (In a VM without the stick: copy the folder.)
+2. The list shows only what is still to do. `i 1` shows what item 1 changes. Switch a few
+   items, type `go`, check the plan, type `yes`.
+3. A restore point is made: `rstrui.exe` lists "pocketagent debloat".
+4. Every item ends as `ok`. Sign out and in: Start shows no recommendations, the removed
+   apps are gone from Start, Widgets is gone from the taskbar.
+5. Run it again: "Nothing to do" for what you applied; only what you left off is offered.
+6. The Store still opens and installs an app; `winget --version` works.
+7. `C:\ProgramData\pocketagent\debloat` has a `.log` and a `.json`.
+8. Restore the restore point: the registry items come back, removed apps do not (expected).
+
+Note the Windows edition and version (`winver`) in the table below.
+
 ## Results
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |
