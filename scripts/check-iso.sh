@@ -84,6 +84,15 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
+	# VPN (decision 0005): pa-vpn, WireGuard and Tailscale are there; tailscaled is off at boot.
+	has /usr/local/bin/pa-vpn "VPN menu (pa-vpn)"
+	has /usr/bin/wg "WireGuard tools"
+	has /usr/bin/tailscale "Tailscale"
+	if grep -qE '^/etc/systemd/system/[^/]+\.wants/tailscaled\.service$' "$tmp/files"; then
+		bad "tailscaled starts at boot"
+	else
+		ok "tailscaled does not start at boot"
+	fi
 	# Remote help: the SSH server is there, keys only, off at boot, and without host keys.
 	has /usr/local/bin/pa-remote-help "remote help"
 	has /usr/sbin/sshd "SSH server (openssh-server)"

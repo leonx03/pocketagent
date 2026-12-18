@@ -6,7 +6,7 @@
 #   pa-vault lock              save refreshed sign-ins and reports, then wipe the decrypted copies
 #   pa-vault sync              save refreshed sign-ins and new reports to the stick, encrypted
 #   pa-vault setup             create a vault on this stick, add the Claude Code token, unlock
-#   pa-vault add NAME          store a token or key (claude, anthropic, openai, gemini)
+#   pa-vault add NAME          store a token or key (claude, anthropic, openai, gemini, mullvad, tailscale)
 #   pa-vault status [--short]  no vault, locked or unlocked, and which secrets
 #   pa-vault env AGENT         shell lines that export AGENT's secrets (for the menu)
 #

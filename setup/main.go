@@ -43,7 +43,7 @@ On the stick itself (pa-vault runs these):
   reports seal --from DIR --state FILE
                                     encrypt new and changed reports in DIR to the stick
 
-NAME is one of: claude, anthropic, openai, gemini.
+NAME is one of: claude, anthropic, openai, gemini, mullvad, tailscale.
 Options: --stick DIR   the stick's POCKETAGENT drive (default: found from where this program is)
          --linux=N     layout: the number of Linux installer slots (default 3)
          --stdin       read the passphrase or secret from standard input (for scripts and tests)

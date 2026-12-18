@@ -31,6 +31,9 @@ wget
 openssh-client
 # The SSH server is off at boot; only remote help in the menu starts it.
 openssh-server
+# VPN (pa-vpn, decision 0005): Mullvad is WireGuard through NetworkManager; `wg show` for
+# a look at the tunnel. Tailscale comes from its own repository (hook 5040).
+wireguard-tools
 
 # What the agents and their tools use
 git

@@ -123,10 +123,26 @@ func TestSecretChecks(t *testing.T) {
 		{"anthropic", "sk-ant-oat01-wrong-kind-of-token"},
 		{"openai", "short"},
 		{"nonsense", "sk-whatever-123456"},
+		{"mullvad", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+		{"mullvad", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=,10.64.1.2/32"},
+		{"mullvad", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,10.64.1.2/32,fc00::1/128,extra"},
+		{"tailscale", "sk-not-a-tailscale-key"},
 	} {
 		if err := v.Put(tc.name, tc.value); err == nil {
 			t.Errorf("Put(%q, %q) should fail", tc.name, tc.value)
 		}
+	}
+	// A dummy all-zero key: the shapes pa-vpn reads, with and without IPv6.
+	for _, value := range []string{
+		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,10.64.1.2/32",
+		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=,10.64.1.2/32,fc00:bbbb:bbbb:bb01::1:2/128",
+	} {
+		if err := v.Put("mullvad", value); err != nil {
+			t.Errorf("Put(mullvad, %q): %v", value, err)
+		}
+	}
+	if err := v.Put("tailscale", "tskey-auth-kExample-0123456789"); err != nil {
+		t.Errorf("Put(tailscale): %v", err)
 	}
 	if err := v.Remove("openai"); err == nil {
 		t.Error("removing a missing secret should fail")
