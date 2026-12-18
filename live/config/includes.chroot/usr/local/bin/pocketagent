@@ -170,14 +170,14 @@ workshop() {
 		cpu "Stress test: CPU (10 minutes)" \
 		memory "Stress test: memory (30 minutes)" \
 		gpu "Stress test: graphics card (10 minutes)" \
+		disk "Disk read test: read-only, you pick the disk" \
 		3>&1 1>&2 2>&3) || return 0
 	clear
 	case $choice in
 		health | specs) sudo pa-workshop "$choice" || true ;;
-		cpu | memory | gpu) sudo pa-workshop stress "$choice" || true ;;
+		cpu | memory | gpu | disk) sudo pa-workshop stress "$choice" || true ;;
 	esac
 	echo
-	echo "Disk tests need a disk name: open the shell and run sudo pa-workshop stress disk DISK."
 	read -r -p "Press Enter to return to the menu. " _
 }
 
@@ -262,13 +262,12 @@ menu_spec() {
 
 	echo "item||Workshop|health check and stress tests"
 	echo "text|Each test writes a report to ~/work/reports. Stress tests stop at their time or temperature limit; Ctrl+C stops them sooner."
-	echo "text|"
-	echo "text|Disks are tested read-only, from a shell: sudo pa-workshop stress disk DISK."
 	echo "action|workshop:health|Health check|a verdict per part"
 	echo "action|workshop:specs|Specs|links and memory, next to the spec sheet"
 	echo "action|workshop:cpu|CPU stress test|10 minutes"
 	echo "action|workshop:memory|Memory stress test|30 minutes"
 	echo "action|workshop:gpu|Graphics card stress test|10 minutes"
+	echo "action|workshop:disk|Disk read test|read-only; you pick the disk"
 
 	echo "item||Debloat Windows|fresh install or installed"
 	echo "text|An installed Windows: start Windows, open the POCKETAGENT drive, folder debloat, and double-click Start-Debloat.cmd. It shows the list first, asks, and makes a restore point."
