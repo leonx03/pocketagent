@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,9 +50,24 @@ func findDisk(dir string) (disk, error) {
 	}, nil
 }
 
-// applyLayout hands the plan to diskpart, which partitions and formats.
-func applyLayout(d disk, p Plan, _ []byte) error {
-	return diskpart(p.DiskpartScript(d.Number))
+// applyLayout hands the plan to diskpart, which partitions and formats. diskpart writes
+// the partition table anew and leaves out the image's slot 1 (see UnshuffleSlots), so
+// afterwards sector 0 gets the image's slots back from before, with diskpart's extended
+// partition in slot 4.
+func applyLayout(d disk, p Plan, sec0 []byte) error {
+	if err := diskpart(p.DiskpartScript(d.Number)); err != nil {
+		return err
+	}
+	// Only sector 0 is needed here; whether the stick checks out is for checked() after.
+	after, _, err := readSector0(d.Path)
+	if after == nil {
+		return fmt.Errorf("diskpart ran, but sector 0 cannot be read back: %w", err)
+	}
+	ext, ok := ExtendedAt(after)
+	if !ok {
+		return errors.New("diskpart ran, but the partition table has no extended partition at 8 GiB")
+	}
+	return restoreLayout(d, SetSlot4(sec0, ext))
 }
 
 // restoreLayout writes sector 0 (no volume lives there, so Windows allows it to an

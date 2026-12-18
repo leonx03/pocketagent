@@ -63,6 +63,7 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	unsquashfs -l "$tmp/filesystem.squashfs" | sed 's|^squashfs-root||' >"$tmp/files"
 	has() { if grep -qxF "$1" "$tmp/files"; then ok "$2"; else bad "$2 ($1 missing)"; fi; }
 	has /usr/local/bin/pocketagent "start menu"
+	has /usr/local/bin/pa-menu "start menu's screen (pa-menu)"
 	has /usr/local/sbin/pa-diskguard "disk guard"
 	has /etc/systemd/system/sysinit.target.wants/pocketagent-diskguard.service "disk guard enabled at boot"
 	has /etc/udev/rules.d/60-pocketagent-diskguard.rules "disk guard udev rule"
@@ -172,6 +173,14 @@ else
 	bad "BIOS boot menu (isolinux/isolinux.cfg, live.cfg): no timeout, or the entries are not filled in"
 fi
 
+# 3a. Entries for a machine that does not reach the menu: messages on screen, basic graphics.
+if grep -q 'systemd.show_status=1' "$tmp/grub.cfg" && grep -q 'nomodeset' "$tmp/grub.cfg" &&
+	grep -q 'systemd.show_status=1' "$tmp/live.cfg" && grep -q 'nomodeset' "$tmp/live.cfg"; then
+	ok "boot menus have \"show boot messages\" and \"basic graphics\""
+else
+	bad "boot menus lack \"show boot messages\" or \"basic graphics\""
+fi
+
 # 3b. Installer entries (decision 0007): grub starts a filled slot with its own boot loader.
 if grep -q 'pa_start PA-WINDOWS' "$tmp/grub.cfg" && grep -q 'pa_start PA-LINUX1' "$tmp/grub.cfg" &&
 	grep -q 'chainloader' "$tmp/grub.cfg" && grep -q 'pocketagent.env' "$tmp/grub.cfg"; then
@@ -236,6 +245,16 @@ if awk '$1 == 4 { used = 1 } END { exit used }' <<<"$table"; then
 	ok "MBR slot 4 is free for the stick layout"
 else
 	bad "MBR slot 4 is used, the stick layout needs it"
+fi
+# pocketagent-setup puts slot 1 back after Windows' diskpart drops it (UnshuffleSlots in
+# setup/layout.go), assuming this shape: active, type 0x00, from sector 64 up to POCKETAGENT.
+slot1=$(od -An -tu1 -j446 -N16 "$iso" | tr -s ' \n' ' ' | awk '{
+	printf "%d %d %d %d", $1, $5, $9 + 256 * ($10 + 256 * ($11 + 256 * $12)), $13 + 256 * ($14 + 256 * ($15 + 256 * $16)) }')
+pa_start=$(awk '$1 == 3 { print $3 }' <<<"$table")
+if [ "$slot1" = "128 0 64 $((pa_start - 64))" ]; then
+	ok "MBR slot 1 is the ISO from sector 64 up to POCKETAGENT, as pocketagent-setup restores it"
+else
+	bad "MBR slot 1 is not what pocketagent-setup restores after diskpart: boot, type, start, size = $slot1; POCKETAGENT at $pa_start"
 fi
 end=$(awk '{ e = $3 + $4; if (e > m) m = e } END { print m + 0 }' <<<"$table")
 if [ "$end" -le $((8 * 1024 * 1024 * 2)) ]; then
