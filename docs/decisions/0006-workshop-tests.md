@@ -1,6 +1,6 @@
 # 0006: Hardware workshop tests stay read-only and stop themselves
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-18
 
 ## Context
