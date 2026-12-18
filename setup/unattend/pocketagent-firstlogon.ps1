@@ -61,9 +61,9 @@ function Get-CatalogFromScript([string] $Path) {
 }
 
 # The arguments for the debloat script.
-function Get-DebloatArgument([string] $DebloatPath, [string[]] $Id, [bool] $Confirm, [string] $LogDir) {
+function Get-DebloatArgument([string] $DebloatPath, [string[]] $Id, [bool] $Ask, [string] $LogDir) {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $DebloatPath, '-Only', ($Id -join ','))
-    if (-not $Confirm) { $a += '-Yes' }
+    if (-not $Ask) { $a += '-Yes' }
     $a += @('-LogDir', $LogDir)
     return $a
 }
