@@ -76,6 +76,9 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /usr/share/consolefonts/CyrKoi-Fixed16.psf.gz "console font with half blocks, for the QR code"
 	has /usr/local/bin/pa-vault "vault menu (pa-vault)"
 	has /usr/local/bin/pocketagent-setup "vault tool (pocketagent-setup)"
+	has /etc/systemd/system/multi-user.target.wants/pocketagent-vault-save.path "reports and refreshed sign-ins saved to the vault as they change"
+	has /etc/systemd/system/pocketagent-vault-save.service "the service that saves them"
+	has /etc/systemd/system/multi-user.target.wants/pocketagent-vault-shutdown.service "the vault saved and locked at shutdown"
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
@@ -126,11 +129,19 @@ if [ -n "$part" ]; then
 	fi
 	mdir -b -i "$img" ::/ >"$tmp/part-root" 2>/dev/null || true
 	mdir -b -i "$img" ::/setup >"$tmp/part-setup" 2>/dev/null || true
-	if grep -q '/POCKETAGENT.txt$' "$tmp/part-root"; then ok "POCKETAGENT.txt on the partition"; else bad "no POCKETAGENT.txt on the partition"; fi
+	for f in POCKETAGENT.txt AGENTS.md CLAUDE.md GEMINI.md; do
+		if grep -q "/$f\$" "$tmp/part-root"; then ok "$f on the partition"; else bad "no $f on the partition"; fi
+	done
+	skill=.claude/skills/pocketagent-setup/SKILL.md
+	if grep -q '^name: pocketagent-setup$' <<<"$(mtype -i "$img" "::/$skill" 2>/dev/null)"; then
+		ok "setup skill ($skill) on the partition"
+	else
+		bad "no setup skill ($skill) on the partition"
+	fi
 	for f in pocketagent-setup-windows-amd64.exe pocketagent-setup-macos-arm64 pocketagent-setup-macos-amd64 pocketagent-setup-linux-amd64; do
 		if grep -q "/$f\$" "$tmp/part-setup"; then ok "setup/$f on the partition"; else bad "setup/$f missing on the partition"; fi
 	done
-	if grep -qi '/vault$' "$tmp/part-root"; then bad "the image holds a vault"; else ok "no vault in the image"; fi
+	if grep -qiE '/(vault|reports)$' "$tmp/part-root"; then bad "the image holds a vault or reports"; else ok "no vault and no reports in the image"; fi
 else
 	bad "no POCKETAGENT partition (MBR type 0x0c) after the ISO"
 fi
