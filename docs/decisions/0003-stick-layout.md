@@ -1,6 +1,6 @@
 # 0003: How the free space on the stick is divided
 
-- Status: proposed (2026-12-18), waiting for the owner's acceptance
+- Status: accepted (2026-12-18, the owner chose the advised option for all four questions)
 - Date: 2026-12-18
 
 ## Context
@@ -93,8 +93,8 @@ Apple partition map). CI build of 2026-12-18 (`0.1.0-dev.16`):
     by shrinking into a slot of its own: decided when M2 comes.
 - **Labels** say what a partition is, so Windows shows readable drive names. Partition
   type 0x0c (FAT32 LBA) for the slots, 0x07 for `PA-DATA` (exFAT's MBR type).
-- Smaller sticks get fewer Linux slots; below 32 GB the tool offers `PA-DATA` and
-  `PA-WINDOWS` only, and refuses below 16 GB.
+- Smaller sticks get fewer Linux slots (a 32 GB stick: one). The tool refuses a stick
+  without room for `PA-WINDOWS` and 4 GiB of `PA-DATA`, so anything under 32 GB.
 
 ### Creating it: `pocketagent-setup layout`
 
