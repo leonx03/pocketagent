@@ -209,7 +209,7 @@ at every boot, and the menu's shut down turns them off. Design and reasons:
   in RAM, send all DNS to Mullvad, and check with am.i.mullvad.net. Off deletes the
   connection.
 - **Tailscale** reaches your own computers. The package comes from Tailscale's repository
-  (hook `5030-pocketagent-vpn`); `tailscaled` is off at boot. On: join with the auth key
+  (hook `5040-pocketagent-vpn`); `tailscaled` is off at boot. On: join with the auth key
   from the vault, or show the sign-in link as a QR code. Shields up (nothing in the
   tailnet reaches the stick) and no MagicDNS (use the 100.x addresses it shows). Off logs
   out, so the stick leaves the tailnet at once.
