@@ -36,6 +36,9 @@ var secretKinds = []struct {
 	{"anthropic", "ANTHROPIC_API_KEY", "an Anthropic API key (sk-ant-api03-...), for opencode"},
 	{"openai", "OPENAI_API_KEY", "an OpenAI API key, for Codex CLI and opencode"},
 	{"gemini", "GEMINI_API_KEY", "a Gemini API key, for Gemini CLI"},
+	// For pa-vpn (decision 0005), not for an agent.
+	{"mullvad", "MULLVAD_WIREGUARD", "the stick's Mullvad WireGuard key as PRIVATEKEY,ADDRESS: from a config file of mullvad.net's WireGuard generator, its PrivateKey, a comma, then its Address with no spaces"},
+	{"tailscale", "TS_AUTHKEY", "a Tailscale auth key (tskey-auth-...): ephemeral and reusable, from the admin console's Keys page"},
 }
 
 func secretKind(name string) (env string, ok bool) {
@@ -57,6 +60,10 @@ var (
 // environment variable or a file on the stick free of control characters.
 var secretValue = regexp.MustCompile(`^[\x21-\x7e]+$`)
 
+// The Mullvad secret: a WireGuard private key, its IPv4 address, and optionally its IPv6
+// address, as Mullvad's config generator writes them (pa-vpn checks the same).
+var mullvadValue = regexp.MustCompile(`^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=,([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}(,[0-9A-Fa-f:]+/[0-9]{1,3})?$`)
+
 func validSecret(s string) bool { return len(s) >= 8 && len(s) <= 4096 && secretValue.MatchString(s) }
 
 func checkSecret(name, value string) error {
@@ -71,6 +78,14 @@ func checkSecret(name, value string) error {
 	case "anthropic":
 		if !strings.HasPrefix(value, "sk-ant-api") {
 			return errors.New("an Anthropic API key starts with sk-ant-api")
+		}
+	case "mullvad":
+		if !mullvadValue.MatchString(value) {
+			return errors.New("expected PRIVATEKEY,ADDRESS as in a Mullvad WireGuard config: the 44-character key, a comma, then 10.x.x.x/32 and optionally ,fc00:.../128")
+		}
+	case "tailscale":
+		if !strings.HasPrefix(value, "tskey-") {
+			return errors.New("a Tailscale auth key starts with tskey-")
 		}
 	}
 	return nil
