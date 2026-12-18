@@ -43,6 +43,22 @@ Write the image with [`scripts/write-stick.ps1`](../scripts/write-stick.ps1) (Wi
 A Windows partition with BitLocker shows up encrypted on the stick. That is expected; do not
 type the recovery key on the stick for this test.
 
+## The local model
+
+With a stick that has `PA-DATA` (decision 0003), Secure Boot on:
+
+1. **The card**: menu → "Local model". The first line names the graphics card and its
+   memory. No card, or the wrong memory? `pa-model gpus` and `vulkaninfo --summary` in a
+   shell; with NVIDIA also `sudo dmesg | grep -i -e nouveau -e gsp`.
+2. **The advice**: which models say fits, tight, partly. Does that match the card?
+3. **Load**: pick one that fits (download it on the stick, or at home with
+   `pocketagent-setup models get ID`). Note how long loading takes, and from
+   `pa-model status` how many layers went to the GPU.
+4. **Offline**: unplug the network, start "opencode, with the local model", ask a small
+   question. Then the same with Codex.
+5. **Speed**: `sudo journalctl -u pocketagent-llama | grep 'tokens per second' | tail -n 2`.
+6. **Stop**: "Local model" → stop. The menu's status says off.
+
 ## Testing from another computer over SSH
 
 Typing the checks on the test machine is slow. Let yourself in over SSH instead, once the

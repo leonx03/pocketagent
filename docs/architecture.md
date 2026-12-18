@@ -18,11 +18,16 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/bin/pa-remote-help   remote help over SSH
     usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up
     usr/local/bin/pa-layout        prepare the stick's free space (decision 0003)
-setup/                      pocketagent-setup (Go): creates and unlocks the vault, lays out the stick
+    usr/local/bin/pa-model         the local model: pick, load, stop (decision 0008)
+    etc/systemd/system/pocketagent-llama.service   llama-server for the local model
+    etc/skel/.codex, .config/opencode              the agents' local-model provider
+setup/                      pocketagent-setup (Go): creates and unlocks the vault, lays out the stick,
+                            downloads and checks local models (models.list is the catalog)
 stick/                      files for the POCKETAGENT partition (POCKETAGENT.txt)
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
                             install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh),
-                            test-layout.sh (the stick layout on a loop device, as root)
+                            test-layout.sh (the stick layout on a loop device, as root),
+                            test-pa-model.sh (run by lint.sh), check-models.sh (the catalog, in CI)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -283,6 +288,47 @@ vault in memory, and afterwards checks that slots 1 to 3 and the vault are uncha
 partitions at 8 GiB are untouched. `pocketagent-setup layout` finds them and puts slot 4
 back without formatting anything.
 
-Not built yet: filling the slots (installers, work package C) and `models/` (local
-models, work package D); persistence for `~/work` (roadmap M2), later a file on `PA-DATA`
-or a slot of its own.
+Not built yet: filling the slots (installers, work package C); persistence for `~/work`
+(roadmap M2), later a file on `PA-DATA` or a slot of its own. `models/` is filled by the
+local model (below).
+
+## The local model
+
+Design and reasons: [decision 0008](decisions/0008-local-model.md). An agent can work on a
+model that runs on the machine's own graphics card, without a network.
+
+**What is in the image.** llama.cpp's `llama-server` with the Vulkan backend (its official
+release, pinned with its checksum in `5050-pocketagent-llama.hook.chroot`, in
+`/opt/llama.cpp`), and Mesa's Vulkan drivers: AMD (RADV), Intel (ANV) and NVIDIA (NVK, on
+nouveau with NVIDIA's GSP firmware). Nothing outside Debian's signed kernel: no CUDA, so
+Secure Boot stays on. No model: those are 3 to 20 GB and live on `PA-DATA`.
+
+**The catalog** is `setup/models.list`: each model with its file, size, SHA-256, license
+and the Hugging Face commit it is pinned to. `pocketagent-setup models` lists it, downloads
+a model to `PA-DATA/models/` (resuming, kept only when the SHA-256 matches) and checks
+models already there. At home: `pocketagent-setup models get gpt-oss-20b`.
+
+**"Local model" in the menu** (`pa-model`):
+
+1. mounts `PA-DATA` from the boot disk at `/run/pocketagent/data`;
+2. reads the graphics card from `llama-server --list-devices` (and its kind from
+   `vulkaninfo`) and the RAM, and shows each model with advice: fits, tight (a shorter
+   context), partly (part on the CPU), too big; without a card the small model says
+   "CPU ok";
+3. downloads the model when it is missing and the machine is online, and checks it when it
+   was not checked since it was written (`FILE.verified` records a check);
+4. starts `pocketagent-llama.service`: `llama-server` as the user `agent`, on
+   **127.0.0.1:8080 only**, with `--offline`, serving the model as `local`. It waits until
+   the model answers and shows where its layers went.
+
+While a model runs, the menu's status says so and the menu has "opencode, with the local
+model" and "Codex CLI, with the local model". They start the agent through `pa-model
+exec-agent`, with the provider from their config in `/etc/skel`:
+
+| Agent | Config | Started as |
+| --- | --- | --- |
+| Codex CLI | `~/.codex/config.toml` (provider), `~/.codex/local.config.toml` (profile) | `codex --profile local` |
+| opencode | `~/.config/opencode/opencode.json` | `opencode --model pocketagent-local/local` |
+
+Their default stays the online provider. `pa-inventory` adds the graphics memory to its
+GPU section.
