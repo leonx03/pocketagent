@@ -16,9 +16,10 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/sbin/pa-diskguard    the disk guard
     usr/local/sbin/pa-inventory    the machine inventory, a read-only report
     usr/local/bin/pa-remote-help   remote help over SSH
-    usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up
-setup/                      pocketagent-setup (Go): creates and unlocks the vault
-stick/                      files for the POCKETAGENT partition (POCKETAGENT.txt)
+    usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up, save
+    etc/systemd/system/pocketagent-vault-*   save reports and sign-ins to the vault
+setup/                      pocketagent-setup (Go): the vault, sign-in files, reports
+stick/                      files for the POCKETAGENT partition: POCKETAGENT.txt, the setup skill
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
                             install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh)
 docs/                       research, decisions, this file, the roadmap
@@ -214,6 +215,10 @@ setup/pocketagent-setup-*   the tool for Windows, macOS (arm64, amd64) and Linux
 vault/identity.age          after setup: the vault key, encrypted with the passphrase
 vault/recipient.txt         its public key, age1pq1... (not secret)
 vault/secrets/NAME.age      one file per secret, encrypted to the public key
+vault/files/NAME.age        an agent's own sign-in file, encrypted to the public key
+reports/NAME.age            a report from a target machine, encrypted to the public key
+AGENTS.md, CLAUDE.md, GEMINI.md, .claude/skills/pocketagent-setup/SKILL.md
+                            the setup skill, for an agent on your own computer (from stick/)
 ```
 
 **pocketagent-setup** (`setup/`, Go, built by `scripts/build-setup.sh` and the CI job
@@ -242,15 +247,70 @@ once at start, has a "Vault" item (unlock, lock, set up, add), and starts each a
 only its own variables from that folder (`pa-vault env AGENT`). Lock, and the menu's shut
 down, delete the decrypted files.
 
-**Not built yet** (MVP work package 6, the rest): encrypting reports to the vault,
-writing refreshed credential files back, an agent setup skill on the partition, and a
-check on real hardware that Windows and macOS mount the appended partition.
+**Sign-in files.** Besides tokens in environment variables, the vault keeps the
+credential file an agent writes and refreshes itself (`setup/files.go`):
+
+| Name | File in the home folder | Agent |
+| --- | --- | --- |
+| `claude` | `~/.claude/.credentials.json` | Claude Code |
+| `codex` | `~/.codex/auth.json` | Codex CLI |
+| `gemini`, `gemini-accounts` | `~/.gemini/oauth_creds.json`, `~/.gemini/google_accounts.json` | Gemini CLI |
+| `opencode` | `~/.local/share/opencode/auth.json` | opencode |
+
+Unlock (`unlock --home`) puts each stored file in the home folder (RAM, 0600) and writes
+a session file in `/run/pocketagent/secrets` with the SHA-256 of each. `sync` writes back
+every file that changed since: a refreshed token, or a first sign-in made on the stick.
+It only reads regular files of valid JSON up to 1 MiB (a half-written file waits for the
+next sync, a link is not followed), and a file that unlock put there and the agent
+deleted (it signed out) is removed from the vault too. **Nothing is written back unless
+the vault was unlocked in this session**: a sign-in made while it stayed locked, with
+someone else's account perhaps, never lands in the vault. Unlock keeps a sign-in file
+that is already there and differs from the vault's: it is the newer one.
+
+**Reports.** `reports seal` encrypts every regular file directly in `~/work/reports` to
+`reports/NAME.age` on the stick, with the public key only, so it works while the vault
+is locked (not without a vault: nothing goes on the stick in plain text). A state file in
+`/run/pocketagent/state` holds each report's name on the stick and its SHA-256: an
+unchanged report is not written again, a changed one replaces its own copy, and a new
+report never replaces one from an earlier boot; it gets the next free name
+(`2026-12-18-inventory-2.md`). Reports over 16 MiB, hidden files and links are skipped.
+At home, `pocketagent-setup reports` asks the passphrase and decrypts them into a new
+private folder, which it opens in Explorer or Finder; `reports list` needs no passphrase.
+The guided run offers it when the stick carries reports.
+
+**When it saves.** Saving needs no passphrase, so it happens without asking:
+
+1. `pocketagent-vault-save.path` watches `~/work/reports` and the sign-in files above and
+   starts `pocketagent-vault-save.service` (`pa-vault sync`, as the user `agent`) when one
+   changes. A refreshed token is on the stick seconds later, so a pulled stick or a power
+   cut loses little.
+2. "Lock" in the vault menu and the start menu's "Shut down" run `pa-vault lock`: save,
+   then delete the decrypted secrets and sign-in files. If the stick cannot be reached it
+   says so and wipes anyway.
+3. `pocketagent-vault-shutdown.service` runs `pa-vault lock` at every shutdown and
+   reboot, however it was started.
+
+`pa-vault` holds a lock (`flock`) while it saves, so these never write at the same time.
+
+**Agent-guided setup.** The partition carries a Claude Code skill
+(`.claude/skills/pocketagent-setup/SKILL.md`) and an `AGENTS.md` (with `CLAUDE.md` and
+`GEMINI.md` importing it) that point other agents to the same steps. Open the drive in an
+agent on your own computer and ask it to set up the stick. The agent may run `status`,
+`reports list`, `version` and `help`; everything that takes or shows a secret the person
+runs in a terminal of their own. `pocketagent-setup` enforces that: creating the vault or
+changing the passphrase refuses unless standard input and output are a terminal, so a
+passphrase is never printed into an agent's tool call, and every passphrase and token
+prompt reads from the terminal without echo.
+
+**Not built yet:** a check on real hardware that Windows and macOS mount the appended
+partition (MVP work package 2), and the menu item on the stick that starts an agent with
+the setup skill.
 
 ## The stick (planned)
 
 | Partition | Purpose |
 | --- | --- |
 | pocketagent | the ISO image, written as is (read-only) |
-| POCKETAGENT (FAT32) | readable from Windows and macOS: the vault and its setup tool (**built**, see "The vault"); later settings, Wi-Fi, reports |
+| POCKETAGENT (FAT32) | readable from Windows and macOS: the vault, its setup tool and the encrypted reports (**built**, see "The vault"); later settings, Wi-Fi |
 | persistence (ext4, optionally LUKS) | `~/work` and sign-ins across boots (live-boot persistence) |
 | (optional) installer | a Windows or Linux installer |

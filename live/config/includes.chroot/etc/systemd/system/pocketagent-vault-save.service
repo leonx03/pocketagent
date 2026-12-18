@@ -1,0 +1,9 @@
+# Encrypt new reports and refreshed sign-ins to the stick (pa-vault sync). Started by
+# pocketagent-vault-save.path; does nothing on a stick without a vault.
+[Unit]
+Description=pocketagent: save reports and sign-ins to the stick, encrypted
+
+[Service]
+Type=oneshot
+User=agent
+ExecStart=/usr/local/bin/pa-vault sync
