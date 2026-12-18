@@ -16,6 +16,7 @@ files=(
 	"$inc/usr/local/bin/pa-qr"
 	"$inc/usr/local/bin/pa-vault"
 	"$inc/usr/local/bin/pa-layout"
+	"$inc/usr/local/bin/pa-installers"
 	"$inc/etc/profile.d/pocketagent.sh"
 )
 

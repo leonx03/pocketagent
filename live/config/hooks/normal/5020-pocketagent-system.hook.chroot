@@ -11,6 +11,8 @@ chmod 0755 /usr/local/bin/pa-vault /usr/local/bin/pocketagent-setup
 chmod 0644 /etc/pocketagent/tmux.conf
 # The stick layout (decision 0003): the menu's pa-layout runs pocketagent-setup layout.
 chmod 0755 /usr/local/bin/pa-layout
+# Installers on the stick (decision 0007): pa-installers runs pocketagent-setup installers.
+chmod 0755 /usr/local/bin/pa-installers
 
 # Disk guard: every disk of the machine starts read-only (docs/architecture.md, "Safety").
 systemctl enable pocketagent-diskguard.service
