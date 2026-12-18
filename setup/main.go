@@ -31,6 +31,7 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup unlock --to DIR decrypt every secret into DIR (on the stick: RAM)
   pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
   pocketagent-setup layout plan     show that layout without changing anything
+  pocketagent-setup windows         tick what a fresh Windows from the stick does (answer file on PA-WINDOWS; also: plan, remove)
   pocketagent-setup version
 
 NAME is one of: claude, anthropic, openai, gemini.
@@ -135,6 +136,8 @@ func run(args []string) error {
 		return cmdUnlock(v)
 	case "layout":
 		return cmdLayout(stick, args[1:])
+	case "windows":
+		return cmdWindows(stick, args[1:])
 	default:
 		return fmt.Errorf("unknown command %q; see pocketagent-setup help", cmd)
 	}
