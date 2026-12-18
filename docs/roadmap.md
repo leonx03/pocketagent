@@ -40,29 +40,33 @@ detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and 
 - [ ] Playbooks: BitLocker (recovery key typed by the person), NTFS with Fast Startup,
   SMART and hardware IDs, Windows boot repair
 - [ ] Optional Windows installer on the stick
-- [ ] **Download the installer on the machine itself** (owner's idea, 2026-12-18): the stick
-  is online anyway, so instead of bringing an ISO, pick "Install Windows" in the menu and
-  it fetches the official ISO from Microsoft (edition and language chosen in the menu),
-  checks it, and prepares it on a partition of the stick. The stick ships no Windows files;
-  you download them yourself, as on microsoft.com. To decide:
-  - Where it goes: the free space on the stick (a 128 GB stick has over 100 GB unused) as
-    an installer partition, made at first setup, keeping the vault partition.
-  - How it boots: through the firmware boot menu, with Microsoft's own signed boot loader,
-    so Secure Boot stays on.
-  - Microsoft's download page has no stable API; the link step must fail clearly, with the
-    manual route (download it yourself, then `add-windows.sh`) as fallback.
-- [ ] **A fresh Windows that comes debloated**: the menu's installer adds an
+- [ ] **Installers ready on the stick** (owner's wish, 2026-12-18): Windows, Omarchy,
+  Ubuntu, Debian and others already on the stick, so "Install ..." in the menu works without
+  waiting for a download. They are put there on your own computer, like the vault
+  (`pocketagent-setup installers`): the public image never carries them, and Windows comes
+  from Microsoft to you. A 128 GB stick has over 100 GB free for them. To decide:
+  - The layout: an installer partition in the free space, keeping the vault partition.
+    Windows needs its own FAT32 partition (with `install.wim` split under 4 GiB); Linux ISOs
+    that can boot from a file (Ubuntu and Debian live images can) stay plain files.
+  - How each one boots with Secure Boot on: Windows through Microsoft's own signed boot
+    loader from the firmware boot menu, the Linux ones through their own signed shim. Find
+    out per installer; one that needs Secure Boot off (check Omarchy) says so, and the
+    person decides. The stick never turns Secure Boot off itself.
+  - Each ISO checked against its checksum (and signature where the project publishes one),
+    at download and again before it boots.
+- [ ] **Download one on the machine instead**, the second route: the stick is online
+  anyway, so an installer that is not on the stick, or a newer version, is fetched from
+  its official source on the spot and checked the same way.
+- [ ] **Last resort: the agent finds one.** For an installer that is in neither list, the
+  agent searches the official download and its checksum online; the person confirms the
+  source before anything is written.
+- [ ] **A fresh Windows that comes debloated**: the stick's Windows installer adds an
   `autounattend.xml` and a first-logon script you choose: remove preinstalled apps, minimal
   telemetry, a local account if you want one, no ads in Start. Every item visible and
   optional, nothing hidden.
 - [ ] **Debloat an installed Windows**: a PowerShell script on the `POCKETAGENT` drive, run
   inside Windows (changing a Windows install offline from Linux is fragile). Shows what it
   will remove and asks first; makes a restore point.
-- [ ] **Other installers from the same menu**, downloaded the same way: Omarchy (the owner's
-  first wish), Debian, Ubuntu, Fedora. Each one's checksum (and signature where the project
-  publishes one) checked before it is used. Find out per installer whether it boots with
-  Secure Boot on; if not, the menu says so and the person decides. The stick never turns
-  Secure Boot off itself.
 
 ## M5: comfort and reach
 
@@ -92,8 +96,21 @@ detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and 
     enrolling your own key (MOK) on every machine, so not by default.
   - **Where the model lives**: on the stick's free space (a 7 to 30 GB file), or downloaded
     at boot from a source you set in the vault. Checked by its checksum either way.
-  - **Picking the model**: `pa-inventory` already knows the card and its memory; the menu
-    offers the largest model that fits, or CPU-only with a small one when there is no card.
+  - **You pick the model**, from a list in the menu. Next to each one an advice from the
+    card's memory (`pa-inventory` knows the card): fits, tight (a shorter context), or too
+    big (runs partly on the CPU, slowly). No card: the small CPU models are marked as the
+    ones that work.
+  - **gpu-unlock** ([Zagitta/gpu-unlock](https://github.com/Zagitta/gpu-unlock), checked
+    2026-12-18) lifts GeForce RTX 20/30/40 tensor cores to full FP16/BF16/TF32 rate. Not in
+    the image, and not soon:
+    - for this use it barely helps: its own numbers give llama.cpp with quantized GGUF
+      0 to 15%, and no change to token generation, which is what you wait for;
+    - it needs NVIDIA's own driver and an out-of-tree kernel module, so the CUDA route
+      with your own Secure Boot key (MOK), not the Vulkan default;
+    - it builds GPU firmware from NVIDIA's driver, which a public image may not carry;
+    - it changes the state of a card in someone else's machine until power off.
+    If the CUDA route comes, it can be an opt-in step you build on your own stick, never a
+    default.
 - [ ] **Update the stick from its own menu**: boot into RAM (`toram`) so the stick is free,
   download the latest release from GitHub, check its checksum and signature, and write it
   over the stick, keeping the vault partition. No second computer needed.
