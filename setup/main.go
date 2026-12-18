@@ -31,6 +31,7 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup unlock --to DIR decrypt every secret into DIR (on the stick: RAM)
   pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
   pocketagent-setup layout plan     show that layout without changing anything
+  pocketagent-setup models          local models on PA-DATA: list, get, verify (models help)
   pocketagent-setup version
 
 NAME is one of: claude, anthropic, openai, gemini.
@@ -56,6 +57,14 @@ func isWindows() bool { return runtime.GOOS == "windows" }
 
 func main() {
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+	// models has flags of its own (decision 0008), so it skips the global ones.
+	if len(os.Args) > 1 && os.Args[1] == "models" {
+		if err := cmdModels(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "pocketagent-setup:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	args := parseArgs(os.Args[1:])
 	if err := run(args); err != nil {
 		fmt.Fprintln(os.Stderr, "pocketagent-setup:", err)
