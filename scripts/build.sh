@@ -21,11 +21,11 @@ DIST=$ROOT/setup/dist
 die() { echo "build.sh: $*" >&2; exit 1; }
 
 # pocketagent-setup, built outside the container and before sudo: Debian's Go is too old.
-if [ ! -x "$DIST/pocketagent-setup-linux-amd64" ] && command -v go >/dev/null; then
+if { [ ! -x "$DIST/pocketagent-setup-linux-amd64" ] || [ ! -x "$DIST/pa-menu-linux-amd64" ]; } && command -v go >/dev/null; then
 	bash "$ROOT/scripts/build-setup.sh"
 fi
-[ -x "$DIST/pocketagent-setup-linux-amd64" ] ||
-	die "setup/dist is empty: run scripts/build-setup.sh first (needs Go, see setup/go.mod); CI builds it in its setup job"
+[ -x "$DIST/pocketagent-setup-linux-amd64" ] && [ -x "$DIST/pa-menu-linux-amd64" ] ||
+	die "setup/dist is empty or old: run scripts/build-setup.sh first (needs Go, see setup/go.mod); CI builds it in its setup job"
 
 if [ "${1:-}" = --container ]; then
 	engine=$(command -v podman || command -v docker || true)
@@ -53,6 +53,7 @@ cp -a "$ROOT/live/." "$WORK/"
 # A checkout on Windows can lose the executable bit; lb skips auto/ scripts without it.
 chmod 0755 "$WORK"/auto/* "$WORK"/config/hooks/normal/*.hook.chroot
 install -D -m 0755 "$DIST/pocketagent-setup-linux-amd64" "$WORK/config/includes.chroot/usr/local/bin/pocketagent-setup"
+install -D -m 0755 "$DIST/pa-menu-linux-amd64" "$WORK/config/includes.chroot/usr/local/bin/pa-menu"
 
 cd "$WORK"
 lb config

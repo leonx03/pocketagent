@@ -63,6 +63,7 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	unsquashfs -l "$tmp/filesystem.squashfs" | sed 's|^squashfs-root||' >"$tmp/files"
 	has() { if grep -qxF "$1" "$tmp/files"; then ok "$2"; else bad "$2 ($1 missing)"; fi; }
 	has /usr/local/bin/pocketagent "start menu"
+	has /usr/local/bin/pa-menu "start menu's screen (pa-menu)"
 	has /usr/local/sbin/pa-diskguard "disk guard"
 	has /etc/systemd/system/sysinit.target.wants/pocketagent-diskguard.service "disk guard enabled at boot"
 	has /etc/udev/rules.d/60-pocketagent-diskguard.rules "disk guard udev rule"
