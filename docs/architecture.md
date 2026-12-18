@@ -17,10 +17,12 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/sbin/pa-inventory    the machine inventory, a read-only report
     usr/local/bin/pa-remote-help   remote help over SSH
     usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up
-setup/                      pocketagent-setup (Go): creates and unlocks the vault
+    usr/local/bin/pa-layout        prepare the stick's free space (decision 0003)
+setup/                      pocketagent-setup (Go): creates and unlocks the vault, lays out the stick
 stick/                      files for the POCKETAGENT partition (POCKETAGENT.txt)
 scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
-                            install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh)
+                            install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh),
+                            test-layout.sh (the stick layout on a loop device, as root)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -246,11 +248,41 @@ down, delete the decrypted files.
 writing refreshed credential files back, an agent setup skill on the partition, and a
 check on real hardware that Windows and macOS mount the appended partition.
 
-## The stick (planned)
+## The stick
 
-| Partition | Purpose |
-| --- | --- |
-| pocketagent | the ISO image, written as is (read-only) |
-| POCKETAGENT (FAT32) | readable from Windows and macOS: the vault and its setup tool (**built**, see "The vault"); later settings, Wi-Fi, reports |
-| persistence (ext4, optionally LUKS) | `~/work` and sign-ins across boots (live-boot persistence) |
-| (optional) installer | a Windows or Linux installer |
+Design and reasons: [decision 0003](decisions/0003-stick-layout.md). Written from the image,
+the stick has the first three MBR slots; `pocketagent-setup layout` (at home, or
+"Prepare the stick's free space" in the menu, which runs `pa-layout`) divides the rest:
+
+| Where | Partition | File system | Purpose |
+| --- | --- | --- | --- |
+| slot 1 | the ISO image | ISO 9660 | the live system, written as is |
+| slot 2 | the EFI partition inside the ISO | FAT | shim and grub, for UEFI boot |
+| slot 3 | `POCKETAGENT`, 256 MiB | FAT32 | the vault and its setup tool (see "The vault") |
+| slot 4, from 8 GiB | extended partition | | holds the logical partitions below |
+| logical | `PA-WINDOWS`, 8 GiB | FAT32 | the Windows installer, `install.wim` split under 4 GiB |
+| logical | `PA-LINUX1` to `PA-LINUX3`, 8 GiB each | FAT32 | one Linux installer each, booting with its own shim |
+| logical | `PA-DATA`, the rest | exFAT | `models/` (local models), `isos/` (the downloaded ISOs) |
+
+The first 8 GiB belong to the image: the layout writes nothing there but slot 4 in sector
+0, and `check-iso.sh` checks that the image stays inside them and leaves slot 4 free.
+Fewer Linux slots on a smaller stick (`--linux=N`); under 32 GB it refuses.
+
+**How it is written.** On Linux and on the stick, `pocketagent-setup` writes the extended
+boot records itself (sector 0 last, so a write that stops halfway changes nothing), tells
+the kernel with `partx`, and formats with `mkfs.fat` and `mkfs.exfat`. On Windows it runs a
+`diskpart` script, as administrator. macOS cannot make logical partitions: use the menu.
+
+**Safety.** It works only on the disk under the `POCKETAGENT` drive it was started from:
+a removable USB disk (on the stick: the boot disk) whose image is called `POCKETAGENT`,
+with the FAT32 `POCKETAGENT` partition in slot 3 and slot 4 free. It shows the layout and
+asks the person to type the disk's name; without a terminal it refuses. It keeps the
+vault in memory, and afterwards checks that slots 1 to 3 and the vault are unchanged.
+
+**After an image update** sector 0 is the image's own again and slot 4 is empty, but the
+partitions at 8 GiB are untouched. `pocketagent-setup layout` finds them and puts slot 4
+back without formatting anything.
+
+Not built yet: filling the slots (installers, work package C) and `models/` (local
+models, work package D); persistence for `~/work` (roadmap M2), later a file on `PA-DATA`
+or a slot of its own.
