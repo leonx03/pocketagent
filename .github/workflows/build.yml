@@ -25,8 +25,35 @@ jobs:
       - name: Lint scripts
         run: bash scripts/lint.sh
 
+  setup:
+    # pocketagent-setup (setup/, Go): tests, then the binaries the ISO and its
+    # POCKETAGENT partition carry (decision 0002).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: setup/go.mod
+          cache-dependency-path: setup/go.sum
+      - name: Format, vet and test
+        working-directory: setup
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above need formatting" >&2; exit 1; }
+          go vet ./...
+          go test ./...
+      - name: Build for Windows, macOS and Linux
+        env:
+          POCKETAGENT_VERSION_SUFFIX: ${{ github.ref_type != 'tag' && format('.{0}', github.run_number) || '' }}
+        run: POCKETAGENT_VERSION="$(cat VERSION)$POCKETAGENT_VERSION_SUFFIX" bash scripts/build-setup.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: pocketagent-setup
+          path: setup/dist/
+          if-no-files-found: error
+          retention-days: 14
+
   iso:
-    needs: lint
+    needs: [lint, setup]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # live-build mounts proc/sys in its chroot and builds a loop image: it needs a privileged container.
@@ -37,6 +64,14 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install build tools
         run: bash scripts/install-build-deps.sh
+      - name: Get pocketagent-setup
+        uses: actions/download-artifact@v5
+        with:
+          name: pocketagent-setup
+          path: setup/dist
+      - name: Make pocketagent-setup executable
+        # Artifacts lose the executable bit.
+        run: chmod 0755 setup/dist/*
       - name: Build the ISO
         env:
           # Tags build the version in VERSION as is; everything else gets the run number appended.

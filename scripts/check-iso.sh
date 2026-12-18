@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Check a built ISO without booting it: the Secure Boot chain is signed, and the
-# pocketagent pieces and every agent from agents.list are inside.
+# Check a built ISO without booting it: the Secure Boot chain is signed, the pocketagent
+# pieces and every agent from agents.list are inside, and the POCKETAGENT partition is there.
 #
 #   scripts/check-iso.sh out/pocketagent-<version>-amd64.iso
 #
@@ -74,6 +74,8 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	has /usr/bin/tmux "tmux"
 	has /usr/bin/qrencode "qrencode"
 	has /usr/share/consolefonts/CyrKoi-Fixed16.psf.gz "console font with half blocks, for the QR code"
+	has /usr/local/bin/pa-vault "vault menu (pa-vault)"
+	has /usr/local/bin/pocketagent-setup "vault tool (pocketagent-setup)"
 	while IFS='|' read -r cmd _ label; do
 		has "/usr/local/bin/$cmd" "$label"
 	done < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/live/config/includes.chroot/etc/pocketagent/agents.list")
@@ -110,6 +112,27 @@ if iso_get "$tmp/isolinux.cfg" /isolinux/isolinux.cfg && grep -q '^timeout [1-9]
 	ok "BIOS boot menu (isolinux) starts pocketagent on its own"
 else
 	bad "BIOS boot menu (isolinux/isolinux.cfg, live.cfg): no timeout, or the entries are not filled in"
+fi
+
+# 4. The POCKETAGENT partition (decision 0002): FAT32 after the ISO, with pocketagent-setup
+#    for every system, and no vault: the image is the same for everyone.
+part=$(bash "$ROOT/scripts/mbr-partitions.sh" "$iso" | awk '$2 == "0x0c" { print $3; exit }')
+if [ -n "$part" ]; then
+	img="$iso@@$((part * 512))"
+	if mlabel -i "$img" -s :: 2>/dev/null | grep -q 'POCKETAGENT'; then
+		ok "POCKETAGENT partition (FAT32, label POCKETAGENT)"
+	else
+		bad "the appended FAT32 partition is not labelled POCKETAGENT"
+	fi
+	mdir -b -i "$img" ::/ >"$tmp/part-root" 2>/dev/null || true
+	mdir -b -i "$img" ::/setup >"$tmp/part-setup" 2>/dev/null || true
+	if grep -q '/POCKETAGENT.txt$' "$tmp/part-root"; then ok "POCKETAGENT.txt on the partition"; else bad "no POCKETAGENT.txt on the partition"; fi
+	for f in pocketagent-setup-windows-amd64.exe pocketagent-setup-macos-arm64 pocketagent-setup-macos-amd64 pocketagent-setup-linux-amd64; do
+		if grep -q "/$f\$" "$tmp/part-setup"; then ok "setup/$f on the partition"; else bad "setup/$f missing on the partition"; fi
+	done
+	if grep -qi '/vault$' "$tmp/part-root"; then bad "the image holds a vault"; else ok "no vault in the image"; fi
+else
+	bad "no POCKETAGENT partition (MBR type 0x0c) after the ISO"
 fi
 
 if [ "$failed" -ne 0 ]; then
