@@ -20,8 +20,8 @@ on a machine that isn't yours, without installing anything on it.
   follows [the same rules](live/config/includes.chroot/etc/pocketagent/AGENTS.md):
   identify, diagnose read-only, ask before every write.
 - **No secrets in the image.** The ISO is the same for everyone. Your own sign-ins go in an
-  encrypted vault on your stick, set up on your own computer *(planned)*; until then you
-  sign in at boot.
+  encrypted vault on your stick, set up on your own computer; without one you sign in at
+  boot.
 
 Typical uses:
 
@@ -83,7 +83,7 @@ them off before you shut down: everything is in RAM.
    into the image. You sign your agents in once, on your own computer with your own
    browser; the sign-ins live only in an encrypted vault on your stick, unlocked with your
    passphrase on the target machine.
-   *(planned: [decision 0002](docs/decisions/0002-encrypted-vault.md))*
+   ([decision 0002](docs/decisions/0002-encrypted-vault.md); Claude Code and API keys today)
 2. **Tasks come from your own account, not from a public repo.** After you sign in,
    the agent fetches what you want done from a private place you control. *(planned)*
 3. **Safe by default on someone else's hardware.** Identify every disk before touching it,
