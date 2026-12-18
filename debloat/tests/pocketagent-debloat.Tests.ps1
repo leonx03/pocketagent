@@ -154,6 +154,15 @@ Describe 'state and applying' {
         $Calls.Count | Should -Be 0
     }
 
+    It 'refuses to remove a protected package, even when an item names it' {
+        $bad = [pscustomobject]@{ Id = 'bad'; Group = 'Apps'; Title = 'bad'; Default = $true; Kind = 'Appx'; Packages = @('Microsoft.Windows*'); Note = '' }
+        $records = @(Invoke-DebloatItem $bad)
+        $records.Count | Should -Be 2
+        @($records | Where-Object { $_.Error -ne 'protected package, not removed' }).Count | Should -Be 0
+        $Installed | Should -Contain 'Microsoft.WindowsStore_22000.0.0.0_x64__8wekyb3d8bbwe'
+        $Calls.Count | Should -Be 0
+    }
+
     It 'records a failure and goes on' {
         function Set-RegistryValue { throw 'access denied' }
         $records = @(Invoke-DebloatItem (Get-CatalogItem 'ads.lockscreen'))
@@ -188,7 +197,7 @@ Describe 'selection' {
     }
 
     It 'splits -Only ids that arrive as one string' {
-        Split-ItemIds @('ads.start,apps.todo', ' privacy.tailored ') | Should -Be @('ads.start', 'apps.todo', 'privacy.tailored')
+        Split-ItemId @('ads.start,apps.todo', ' privacy.tailored ') | Should -Be @('ads.start', 'apps.todo', 'privacy.tailored')
     }
 
     It 'toggles by number and by range' {

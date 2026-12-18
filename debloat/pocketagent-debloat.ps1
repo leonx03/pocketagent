@@ -99,6 +99,14 @@ $ProtectedPackages = @(
     'Microsoft.AV1VideoExtension'
 )
 
+# Whether a package (name, or full name with version) is on the protected list. Checked
+# again right before every removal, whatever the list above says.
+function Test-ProtectedPackage([string] $Name) {
+    $base = ($Name -split '_')[0]
+    foreach ($q in $ProtectedPackages) { if ($base -like $q) { return $true } }
+    return $false
+}
+
 function New-AppItem([string] $Id, [string] $Title, [bool] $Default, [string[]] $Packages, [string] $Note = '') {
     [pscustomobject]@{ Id = $Id; Group = 'Apps'; Title = $Title; Default = $Default; Kind = 'Appx'; Packages = $Packages; Note = $Note }
 }
@@ -297,7 +305,7 @@ function Disable-ServiceNow([string] $Name) {
 # State: what is still to do. 'todo', 'done' or 'absent' (nothing here to change).
 # --------------------------------------------------------------------------------------
 
-function Test-ValueMatches([object] $Current, [object] $Wanted) {
+function Test-ValueMatch([object] $Current, [object] $Wanted) {
     if ($null -eq $Current) { return $false }
     return ([string] $Current) -eq ([string] $Wanted)
 }
@@ -319,7 +327,7 @@ function Get-DebloatItemState([pscustomobject] $Item) {
         }
         'Registry' {
             foreach ($v in $Item.Values) {
-                if (-not (Test-ValueMatches (Get-RegistryValue $v.Path $v.Name) $v.Value)) { return 'todo' }
+                if (-not (Test-ValueMatch (Get-RegistryValue $v.Path $v.Name) $v.Value)) { return 'todo' }
             }
             return 'done'
         }
@@ -380,11 +388,13 @@ function Invoke-DebloatItem([pscustomobject] $Item) {
             foreach ($p in $Item.Packages) {
                 foreach ($prov in (Get-ProvisionedAppx $p)) {
                     $r = [pscustomobject]@{ Item = $Item.Id; Change = 'remove provisioned package'; Target = $prov; Before = 'provisioned'; After = ''; Error = '' }
+                    if (Test-ProtectedPackage $prov) { $r.After = 'failed'; $r.Error = 'protected package, not removed'; $records += $r; continue }
                     try { Remove-ProvisionedAppx $prov; $r.After = 'removed' } catch { $r.After = 'failed'; $r.Error = $_.Exception.Message }
                     $records += $r
                 }
                 foreach ($full in (Get-InstalledAppx $p)) {
                     $r = [pscustomobject]@{ Item = $Item.Id; Change = 'remove installed package'; Target = $full; Before = 'installed'; After = ''; Error = '' }
+                    if (Test-ProtectedPackage $full) { $r.After = 'failed'; $r.Error = 'protected package, not removed'; $records += $r; continue }
                     try { Remove-InstalledAppx $full; $r.After = 'removed' } catch { $r.After = 'failed'; $r.Error = $_.Exception.Message }
                     $records += $r
                 }
@@ -393,7 +403,7 @@ function Invoke-DebloatItem([pscustomobject] $Item) {
         'Registry' {
             foreach ($v in $Item.Values) {
                 $before = Get-RegistryValue $v.Path $v.Name
-                if (Test-ValueMatches $before $v.Value) { continue }
+                if (Test-ValueMatch $before $v.Value) { continue }
                 $r = [pscustomobject]@{ Item = $Item.Id; Change = 'set registry value'; Target = "$($v.Path)\$($v.Name)"; Before = $before; After = ''; Error = '' }
                 if ($null -eq $before) { $r.Before = 'not set' }
                 try { Set-RegistryValue $v.Path $v.Name $v.Value $v.Type; $r.After = $v.Value } catch { $r.After = 'failed'; $r.Error = $_.Exception.Message }
@@ -587,12 +597,12 @@ function Get-SignedInUserMismatch {
 # --------------------------------------------------------------------------------------
 
 # -Only a,b through powershell.exe -File (or Start-Debloat.cmd) arrives as one string.
-function Split-ItemIds([string[]] $Ids) {
+function Split-ItemId([string[]] $Ids) {
     @($Ids | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ } | ForEach-Object { $_.Trim() })
 }
 
 function Invoke-Main {
-    if ($Only) { $script:Only = Split-ItemIds $Only }
+    if ($Only) { $script:Only = Split-ItemId $Only }
     if (-not $LogDir) { $script:LogDir = Join-Path $env:ProgramData 'pocketagent\debloat' }
     if (-not (Test-IsWindows)) {
         Write-Host 'pocketagent-debloat runs on Windows only. On the stick, open the POCKETAGENT drive from Windows.'
