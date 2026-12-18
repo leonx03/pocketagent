@@ -73,10 +73,12 @@ detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and 
 - [ ] Sign in from the phone: QR code for the agent's sign-in link
 - [ ] Nicer console (kmscon), tmux with the agent and a shell side by side
 - [ ] **A menu that looks designed** (owner, 2026-12-18): today's whiptail boxes become a TUI
-  in Go (Bubble Tea, Lip Gloss) on kmscon with truecolor and a bundled monospace font: a
-  status bar, the menu on the left, content on the right, tables with advice badges. The
-  scripts keep the logic; the TUI calls them. Falls back to 16 colours on the plain console,
-  and whiptail stays as the rescue menu. No desktop or browser kiosk.
+  in Go: a status bar, the menu on the left, content on the right, tables with advice
+  badges. The scripts keep the logic; the TUI calls them. Whiptail stays as the rescue menu.
+  No desktop or browser kiosk.
+  - [x] `pa-menu` on the plain console in 16 colours, no framework (decision 0010)
+  - [ ] Tables in the pane: the model list with its advice, the workshop's verdicts
+  - [ ] Truecolor and a bundled font on kmscon, where a graphics driver runs
 - [ ] Follow along over SSH or the LAN
 - [ ] **Your own tailnet**: once set up, the stick joins your Tailscale network on its own
   after the vault is unlocked, wherever you plug it in. You (or an agent on your own
