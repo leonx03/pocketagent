@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# pa-model: a local model on this machine's graphics card, with llama.cpp (decision 0008).
+#
+#   pa-model                 pick a model, with advice for this machine; load it, or stop it
+#   pa-model status          which model runs, and where   (--short: one line for the menu)
+#   pa-model stop            stop the local model
+#   pa-model running         exit status 0 when a model is loaded and answers
+#   pa-model gpus            the graphics cards llama.cpp can use: name, MiB, kind (tab-separated)
+#   pa-model exec-agent AGENT   start opencode or codex pointed at the local model
+#
+# The model answers on 127.0.0.1:8080 only, never on the network. Models live on the stick's
+# PA-DATA partition (decision 0003), checked against their SHA-256 before they load.
+set -euo pipefail
+
+# The paths can be changed for scripts/test-pa-model.sh.
+LLAMA=${PA_MODEL_LLAMA:-/usr/local/bin/llama-server}
+VULKANINFO=${PA_MODEL_VULKANINFO:-vulkaninfo}
+SETUP=/usr/local/bin/pocketagent-setup
+DATA=/run/pocketagent/data
+ENVFILE=/run/pocketagent/llama.env
+UNIT=pocketagent-llama.service
+URL=http://127.0.0.1:8080
+LABEL=PA-DATA
+TITLE="Local model"
+
+die() { echo "pa-model: $*" >&2; exit 1; }
+usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; }
+
+# --- the graphics cards ------------------------------------------------------------------
+
+# Lines "name<TAB>MiB<TAB>kind" for every device llama.cpp's Vulkan backend would use. kind
+# comes from vulkaninfo: discrete or integrated. llama.cpp leaves out CPU devices (llvmpipe).
+gpus() {
+	local devices kinds
+	devices=$(timeout 30 "$LLAMA" --list-devices 2>/dev/null) || true
+	kinds=$(timeout 30 "$VULKANINFO" --summary 2>/dev/null) || true
+	awk -v kinds="$kinds" '
+		BEGIN {
+			n = split(kinds, k, "\n")
+			for (i = 1; i <= n; i++) {
+				line = k[i]
+				if (line ~ /^[[:space:]]*deviceType[[:space:]]*=/) {
+					t = line; sub(/.*= */, "", t)
+				} else if (line ~ /^[[:space:]]*deviceName[[:space:]]*=/) {
+					d = line; sub(/^[^=]*= */, "", d); sub(/[[:space:]]+$/, "", d)
+					kind[d] = (t ~ /INTEGRATED/) ? "integrated" : (t ~ /DISCRETE/) ? "discrete" : "other"
+				}
+			}
+		}
+		# "  Vulkan0: NVIDIA GeForce RTX 4070 (12282 MiB, 11000 MiB free)"
+		/^[[:space:]]*Vulkan[0-9]+: / {
+			line = $0
+			sub(/^[[:space:]]*Vulkan[0-9]+: /, "", line)
+			if (!match(line, / \([0-9]+ MiB, [0-9]+ MiB free\)$/)) next
+			name = substr(line, 1, RSTART - 1)
+			mem = substr(line, RSTART + 2); sub(/ MiB.*/, "", mem)
+			kd = (name in kind) ? kind[name] : "discrete"
+			if (kd == "other") next
+			printf "%s\t%s\t%s\n", name, mem, kd
+		}' <<<"$devices"
+}
+
+# The card the advice is for: the biggest discrete one, else the biggest integrated one.
+# Prints "name<TAB>MiB<TAB>kind", or nothing without a usable card.
+best_gpu() {
+	gpus | sort -t $'\t' -k3,3 -k2,2nr | awk -F '\t' '
+		$3 == "discrete" && !d { d = $0 }
+		$3 == "integrated" && !i { i = $0 }
+		END { if (d) print d; else if (i) print i }'
+}
+
+ram_mib() { awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo; }
+
+# --- PA-DATA -----------------------------------------------------------------------------
+
+# PA-DATA (exFAT) on the disk the system booted from.
+data_partition() {
+	local src disk
+	src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null) || return 0
+	[ -b "$src" ] || return 0
+	disk=$(lsblk -dno PKNAME "$src" 2>/dev/null || true)
+	if [ -n "$disk" ]; then disk=/dev/$disk; else disk=$src; fi
+	lsblk -rno PATH,FSTYPE,LABEL "$disk" 2>/dev/null | awk -v l="$LABEL" '$2 == "exfat" && $3 == l { print $1; exit }'
+}
+
+# Mount PA-DATA for the user, writable (downloads go there). The disk guard leaves the stick
+# itself writable; this touches no disk of the machine.
+mount_data() {
+	local part
+	mountpoint -q "$DATA" && return 0
+	part=$(data_partition)
+	[ -n "$part" ] || return 1
+	sudo mkdir -p "$DATA"
+	sudo mount -t exfat -o "uid=$(id -u),gid=$(id -g),fmask=0133,dmask=0022,nosuid,nodev,noexec" "$part" "$DATA"
+}
+
+# --- the server --------------------------------------------------------------------------
+
+running() { curl -fsS --max-time 2 "$URL/health" >/dev/null 2>&1; }
+
+loaded_id() { sed -n 's/^PA_MODEL_ID=//p' "$ENVFILE" 2>/dev/null || true; }
+
+status_short() {
+	if ! systemctl is-active --quiet "$UNIT"; then
+		echo "off"
+	elif running; then
+		echo "$(loaded_id) is loaded (offline, 127.0.0.1:8080)"
+	else
+		echo "$(loaded_id) is loading"
+	fi
+}
+
+# Where the layers went, from llama-server's own log.
+placement() {
+	journalctl -u "$UNIT" -b --no-pager -o cat 2>/dev/null |
+		grep -E 'offloaded [0-9]+/[0-9]+ layers to GPU|using device Vulkan|Vulkan[0-9]+ model buffer size' | tail -n 3 || true
+}
+
+stop() {
+	if systemctl is-active --quiet "$UNIT"; then
+		sudo systemctl stop "$UNIT"
+		echo "The local model is stopped."
+	else
+		echo "No local model is running."
+	fi
+}
+
+# load ID CTX FILE: start llama-server with the model and wait until it answers. A big model
+# is read from the stick first: on USB 3 about a minute for 10 GB, on USB 2 much longer.
+load() {
+	local id=$1 ctx=$2 file=$3 tmp waited=0
+	tmp=$(mktemp)
+	printf 'PA_MODEL_ID=%s\nPA_MODEL_FILE=%s\nPA_CTX=%s\n' "$id" "$file" "$ctx" >"$tmp"
+	sudo install -D -m 0644 "$tmp" "$ENVFILE"
+	rm -f "$tmp"
+	sudo systemctl restart "$UNIT"
+	echo "Loading $id (context $ctx tokens). Reading it from the stick can take a few minutes."
+	while ! running; do
+		if ! systemctl is-active --quiet "$UNIT"; then
+			echo
+			echo "llama-server stopped. Its last words:"
+			journalctl -u "$UNIT" -b --no-pager -o cat -n 15 2>/dev/null | sed 's/^/  /'
+			return 1
+		fi
+		if [ "$waited" -ge 1800 ]; then
+			echo
+			echo "Not ready after 30 minutes; giving up. See: journalctl -u $UNIT"
+			sudo systemctl stop "$UNIT"
+			return 1
+		fi
+		sleep 5
+		waited=$((waited + 5))
+		printf '.'
+	done
+	echo
+	echo "$id is loaded and answers on $URL (this machine only)."
+	placement | sed 's/^/  /'
+}
+
+# --- the agents --------------------------------------------------------------------------
+
+exec_agent() {
+	local agent=$1
+	shift
+	running || die "no local model is loaded; pick one under \"Local model\" in the menu first"
+	case $agent in
+		codex) exec codex --profile local "$@" ;;
+		opencode) OPENCODE_DISABLE_MODELS_FETCH=1 exec opencode --model pocketagent-local/local "$@" ;;
+		*) die "$agent cannot use the local model yet; opencode and codex can" ;;
+	esac
+}
+
+# --- the menu ----------------------------------------------------------------------------
+
+pause() { read -r -p "Press Enter to go back. " _; }
+
+online() { timeout 5 nmcli -t networking connectivity check 2>/dev/null | grep -qx full; }
+
+# pick: the list of models with advice, then load the one chosen.
+menu() {
+	local gpu name mib kind ram header items=() choice line
+	local id file size level ctx why state label
+	{ [ -t 0 ] && [ -t 1 ]; } || die "this needs a person at a terminal"
+	if ! mount_data; then
+		whiptail --title "$TITLE" --msgbox "This stick has no PA-DATA partition, where models are kept.\n\nPick \"Prepare the stick's free space\" in the menu first, or run pocketagent-setup layout at home." 12 72
+		return 0
+	fi
+	echo "Looking at the graphics cards..."
+	gpu=$(best_gpu)
+	ram=$(ram_mib)
+	if [ -n "$gpu" ]; then
+		IFS=$'\t' read -r name mib kind <<<"$gpu"
+		header="Graphics: $name, $((mib / 1024)) GB ($kind). RAM: $((ram / 1024)) GB."
+	else
+		name="" mib=0 kind=discrete
+		header="No graphics card llama.cpp can use: the CPU does the work. RAM: $((ram / 1024)) GB."
+	fi
+	declare -A row
+	while IFS= read -r line; do
+		IFS=$'\t' read -r id file size _ level ctx why state label <<<"$line"
+		row[$id]=$line
+		case $level in
+			fits) level="fits   " ;;
+			tight) level="tight  " ;;
+			partly) level="partly " ;;
+			cpu) level="CPU ok " ;;
+			slow) level="slow   " ;;
+			too-big) level="too big" ;;
+		esac
+		case $state in
+			ready) state="" ;;
+			unchecked) state=", on stick" ;;
+			*) state=", download" ;;
+		esac
+		items+=("$id" "$(printf '%4s GB  %s  %s%s' "$size" "$level" "${label%%:*}" "$state")")
+	done < <("$SETUP" models list --tsv --data "$DATA" --gpu-mib "$mib" --gpu "$kind" --ram-mib "$ram")
+	if systemctl is-active --quiet "$UNIT"; then
+		items+=(stop "Stop the local model ($(loaded_id))")
+	fi
+	choice=$(whiptail --title "$TITLE" --notags --menu \
+		"$header\nNow: $(status_short)\n\nPick a model. fits: on the card; tight: shorter context; partly: part on the CPU." \
+		22 78 10 "${items[@]}" 3>&1 1>&2 2>&3) || return 0
+	clear
+	if [ "$choice" = stop ]; then
+		stop
+		pause
+		return 0
+	fi
+	IFS=$'\t' read -r id file size _ level ctx why state label <<<"${row[$choice]}"
+	if [ "$level" = too-big ]; then
+		whiptail --title "$TITLE" --msgbox "$label\n\n$why.\n\nPick a smaller model." 12 72
+		return 0
+	fi
+	whiptail --title "$TITLE" --yesno "$label\n\n$size GB. Advice: $why.\n\nLoad it?" 13 72 || return 0
+	clear
+	if [ "$state" = missing ] || [ "$state" = partial ]; then
+		if ! online; then
+			whiptail --title "$TITLE" --msgbox "$id is not on the stick, and this machine is offline.\n\nConnect to the network first, or download it at home with:\n  pocketagent-setup models get $id" 12 72
+			return 0
+		fi
+		whiptail --title "$TITLE" --yesno "$id is not on the stick yet. Download $size GB to PA-DATA now?\n\nThe stick keeps it for next time; the download is checked against its SHA-256." 12 72 || return 0
+		clear
+		"$SETUP" models get "$id" --data "$DATA" || { pause; return 0; }
+	elif [ "$state" = unchecked ]; then
+		"$SETUP" models verify "$id" --data "$DATA" || { pause; return 0; }
+	fi
+	load "$id" "$ctx" "$DATA/models/$file" || true
+	echo
+	if running; then
+		echo "In the menu, \"opencode, with the local model\" and \"Codex CLI, with the local model\""
+		echo "now use it. They work without a network."
+	fi
+	pause
+}
+
+case ${1:-} in
+	'') menu ;;
+	status)
+		if [ "${2:-}" = --short ]; then status_short; else
+			echo "Local model: $(status_short)"
+			placement
+		fi
+		;;
+	stop) stop ;;
+	running) running ;;
+	gpus) gpus ;;
+	exec-agent) shift; exec_agent "${1:?usage: pa-model exec-agent AGENT}" "${@:2}" ;;
+	-h | --help | help) usage ;;
+	*) usage >&2; exit 2 ;;
+esac

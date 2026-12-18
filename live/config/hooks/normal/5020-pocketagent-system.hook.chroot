@@ -11,6 +11,10 @@ chmod 0755 /usr/local/bin/pa-vault /usr/local/bin/pocketagent-setup
 chmod 0644 /etc/pocketagent/tmux.conf
 # The stick layout (decision 0003): the menu's pa-layout runs pocketagent-setup layout.
 chmod 0755 /usr/local/bin/pa-layout
+# The local model (decision 0008): pa-model starts pocketagent-llama.service, which is not
+# enabled at boot. Codex and opencode find it through their configs in /etc/skel.
+chmod 0755 /usr/local/bin/pa-model
+chmod 0644 /etc/systemd/system/pocketagent-llama.service /etc/modprobe.d/pocketagent-nouveau.conf
 
 # Disk guard: every disk of the machine starts read-only (docs/architecture.md, "Safety").
 systemctl enable pocketagent-diskguard.service

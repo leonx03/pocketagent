@@ -16,6 +16,7 @@ files=(
 	"$inc/usr/local/bin/pa-qr"
 	"$inc/usr/local/bin/pa-vault"
 	"$inc/usr/local/bin/pa-layout"
+	"$inc/usr/local/bin/pa-model"
 	"$inc/etc/profile.d/pocketagent.sh"
 )
 
@@ -59,6 +60,8 @@ fi
 
 # The link search of the QR sign-in key, with mawk as on the stick when it is here.
 bash scripts/test-pa-qr.sh || failed=1
+# How pa-model reads the graphics cards, from recorded output.
+bash scripts/test-pa-model.sh || failed=1
 
 [ "$failed" -eq 0 ] && echo "lint.sh: ok"
 exit "$failed"
