@@ -83,6 +83,26 @@ on a real PC. Take a VM checkpoint first, so you can run it again from scratch.
 
 Note the Windows edition and version (`winver`) in the table below.
 
+## The hardware workshop
+
+On a machine where the stick boots (package F, `pa-workshop`). Each step writes a report
+to `~/work/reports/`; keep them with the results.
+
+1. **Health check**: `sudo pa-workshop health` with the network up. Is every disk listed
+   (not the stick), are there temperatures, and does "Firmware updates" show an answer from
+   fwupd? On a Windows machine: is "Windows event log" read? Then `--offline` once.
+2. **Specs**: `sudo pa-workshop specs`. Do the PCIe and memory tables match the machine?
+   Then write the spec sheet's values to a file and run `--expect FILE`.
+3. **CPU**: `sudo pa-workshop stress cpu --minutes 5`. Does it find the CPU's sensor? Does
+   Ctrl+C stop it and still write a report?
+4. **Memory**: `sudo pa-workshop stress memory --minutes 10`.
+5. **Graphics card**: `sudo pa-workshop stress gpu --minutes 3`, from the menu's shell on the
+   first console. Does the screen show the test and come back after it? On a machine with
+   two GPUs, also `--gpu SLOT` with the slot from `lspci -D`. Untested so far, NVIDIA
+   (NVK) most of all.
+6. **Disk**: `sudo pa-workshop stress disk /dev/nvme0n1 --surface --minutes 5`. Does it find
+   the disk's temperature? Afterwards `pa-diskguard status` still shows it read-only.
+
 ## Results
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |
