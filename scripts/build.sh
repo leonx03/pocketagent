@@ -73,6 +73,9 @@ mkfs.fat -F 32 -s 1 -n POCKETAGENT "$part" >/dev/null
 mcopy -s -i "$part" "$ROOT"/stick/* "$ROOT"/stick/.claude ::/
 mmd -i "$part" ::/setup
 mcopy -i "$part" "$DIST"/pocketagent-setup-* ::/setup/
+# The Windows debloat script, run inside an installed Windows (debloat/README.txt).
+mmd -i "$part" ::/debloat
+mcopy -i "$part" "$ROOT/debloat/README.txt" "$ROOT/debloat/Start-Debloat.cmd" "$ROOT/debloat/pocketagent-debloat.ps1" ::/debloat/
 # The first MBR slot the boot setup leaves free; the replayed boot setup keeps the rest.
 used=$(bash "$ROOT/scripts/mbr-partitions.sh" "$iso" | awk '{print $1}')
 num=
