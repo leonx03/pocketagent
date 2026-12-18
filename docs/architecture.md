@@ -16,8 +16,15 @@ live/                       live-build configuration (lb config/build run in a c
     usr/local/sbin/pa-diskguard    the disk guard
     usr/local/sbin/pa-inventory    the machine inventory, a read-only report
     usr/local/bin/pa-remote-help   remote help over SSH
-scripts/                    build.sh, check-iso.sh, test-vm.sh, lint.sh, install-build-deps.sh
-                            test-pa-qr.sh (run by lint.sh)
+    usr/local/bin/pa-vault         the vault on the stick: unlock, lock, set up, save
+    usr/local/bin/pa-layout        prepare the stick's free space (decision 0003)
+    etc/systemd/system/pocketagent-vault-*   save reports and sign-ins to the vault
+setup/                      pocketagent-setup (Go): the vault, sign-in files, reports, the stick layout
+stick/                      files for the POCKETAGENT partition: POCKETAGENT.txt, the setup skill
+debloat/                    the Windows debloat script, also on the POCKETAGENT partition
+scripts/                    build.sh, build-setup.sh, check-iso.sh, test-vm.sh, lint.sh,
+                            install-build-deps.sh, mbr-partitions.sh, test-pa-qr.sh (run by lint.sh),
+                            test-layout.sh (the stick layout on a loop device, as root)
 docs/                       research, decisions, this file, the roadmap
 ```
 
@@ -31,7 +38,8 @@ docs/                       research, decisions, this file, the roadmap
 3. udev and `pocketagent-diskguard.service` set every disk except the stick read-only.
 4. live-config creates the user `agent` (sudo, no password) and logs it in on every console.
 5. On the first console, `/etc/profile.d/pocketagent.sh` opens the menu: network (nmtui),
-   disks, the installed agents, a shell.
+   disks, the installed agents, a shell. A stick with a locked vault first offers to unlock
+   it (see "The vault").
 6. Picking an agent starts it in tmux, in `~/work`, where the rules sit as `AGENTS.md`,
    `CLAUDE.md` and `GEMINI.md`. The agent asks you to sign in; F11 shows its link as a QR
    code for your phone (see "Signing in").
@@ -113,9 +121,9 @@ Claude's is long. Today you type it by hand. Two ways out:
    (not on mobile data or a guest Wi-Fi that isolates clients), and a port is open for a
    minute. A code caught on the way is of little use: the sign-in also needs a secret
    (PKCE) that never leaves the stick.
-2. **No sign-in on the stick at all.** With the vault (MVP work package 6) you sign in once
+2. **No sign-in on the stick at all.** With the vault (see "The vault") you sign in once
    on your own computer, for Claude Code with `claude setup-token`. The QR key stays as the
-   fallback, with the code typed by hand.
+   fallback, with the code typed by hand. **Built**; option 1 is not.
 
 ## Safety
 
@@ -262,14 +270,194 @@ What keeps it narrow:
 
 ## Secrets
 
-No keys, tokens or personal data are in the image. Each agent signs in at runtime, the
-sign-in lives in RAM and is gone after a reboot.
+No keys, tokens or personal data are in the image. Your sign-ins live only in the
+encrypted vault on your own stick (below); without one, each agent signs in at runtime and
+the sign-in is gone after a reboot.
 
-## The stick (planned)
+## The vault
 
-| Partition | Purpose |
+Design and reasons: [decision 0002](decisions/0002-encrypted-vault.md).
+
+**The partition.** `build.sh` appends a 256 MiB FAT32 partition labelled `POCKETAGENT`
+after the ISO image (`xorriso -boot_image any replay -append_partition N 0x0c`, in the
+first free MBR slot). Written to a stick, Windows, macOS and Linux show it as a drive:
+
+```
+POCKETAGENT.txt             what this drive is, in plain words (from stick/)
+setup/pocketagent-setup-*   the tool for Windows, macOS (arm64, amd64) and Linux
+vault/identity.age          after setup: the vault key, encrypted with the passphrase
+vault/recipient.txt         its public key, age1pq1... (not secret)
+vault/secrets/NAME.age      one file per secret, encrypted to the public key
+vault/files/NAME.age        an agent's own sign-in file, encrypted to the public key
+reports/NAME.age            a report from a target machine, encrypted to the public key
+AGENTS.md, CLAUDE.md, GEMINI.md, .claude/skills/pocketagent-setup/SKILL.md
+                            the setup skill, for an agent on your own computer (from stick/)
+```
+
+**pocketagent-setup** (`setup/`, Go, built by `scripts/build-setup.sh` and the CI job
+`setup`) is the only code that touches the vault, the same program on your computer and on
+the stick. The vault key is an age 1.4 post-quantum hybrid identity (ML-KEM-768 + X25519),
+encrypted with the passphrase through age's scrypt at work factor 2^19. The passphrase is
+six random words from the EFF long list, shown once; `--own` takes your own after a
+strength check (five words, 25 characters). Secrets are encrypted to the public key, so
+adding one needs no passphrase. Started without arguments (a double click on Windows) it
+creates the vault and asks for the Claude Code token; `claude setup-token` runs from it
+when Claude Code is installed. Passphrases and tokens go into its own prompt without echo;
+without a terminal it refuses (`--stdin` is for tests).
+
+| Secret | Environment variable | Agent |
+| --- | --- | --- |
+| `claude` | `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code |
+| `anthropic` | `ANTHROPIC_API_KEY` | opencode |
+| `openai` | `OPENAI_API_KEY` | Codex CLI, opencode |
+| `gemini` | `GEMINI_API_KEY` | Gemini CLI |
+
+**On the stick.** `pa-vault` finds the `POCKETAGENT` partition on the boot disk (the disk
+guard leaves that disk writable), mounts it at `/run/pocketagent/stick` for the user only,
+and runs `pocketagent-setup unlock`, which decrypts every secret into
+`/run/pocketagent/secrets` (RAM, 0700, a file 0600 per variable). The menu offers that
+once at start, has a "Vault" item (unlock, lock, set up, add), and starts each agent with
+only its own variables from that folder (`pa-vault env AGENT`). Lock, and the menu's shut
+down, delete the decrypted files.
+
+**Sign-in files.** Besides tokens in environment variables, the vault keeps the
+credential file an agent writes and refreshes itself (`setup/files.go`):
+
+| Name | File in the home folder | Agent |
+| --- | --- | --- |
+| `claude` | `~/.claude/.credentials.json` | Claude Code |
+| `codex` | `~/.codex/auth.json` | Codex CLI |
+| `gemini`, `gemini-accounts` | `~/.gemini/oauth_creds.json`, `~/.gemini/google_accounts.json` | Gemini CLI |
+| `opencode` | `~/.local/share/opencode/auth.json` | opencode |
+
+Unlock (`unlock --home`) puts each stored file in the home folder (RAM, 0600) and writes
+a session file in `/run/pocketagent/secrets` with the SHA-256 of each. `sync` writes back
+every file that changed since: a refreshed token, or a first sign-in made on the stick.
+It only reads regular files of valid JSON up to 1 MiB (a half-written file waits for the
+next sync, a link is not followed), and a file that unlock put there and the agent
+deleted (it signed out) is removed from the vault too. **Nothing is written back unless
+the vault was unlocked in this session**: a sign-in made while it stayed locked, with
+someone else's account perhaps, never lands in the vault. Unlock keeps a sign-in file
+that is already there and differs from the vault's: it is the newer one.
+
+**Reports.** `reports seal` encrypts every regular file directly in `~/work/reports` to
+`reports/NAME.age` on the stick, with the public key only, so it works while the vault
+is locked (not without a vault: nothing goes on the stick in plain text). A state file in
+`/run/pocketagent/state` holds each report's name on the stick and its SHA-256: an
+unchanged report is not written again, a changed one replaces its own copy, and a new
+report never replaces one from an earlier boot; it gets the next free name
+(`2026-12-18-inventory-2.md`). Reports over 16 MiB, hidden files and links are skipped.
+At home, `pocketagent-setup reports` asks the passphrase and decrypts them into a new
+private folder, which it opens in Explorer or Finder; `reports list` needs no passphrase.
+The guided run offers it when the stick carries reports.
+
+**When it saves.** Saving needs no passphrase, so it happens without asking:
+
+1. `pocketagent-vault-save.path` watches `~/work/reports` and the sign-in files above and
+   starts `pocketagent-vault-save.service` (`pa-vault sync`, as the user `agent`) when one
+   changes. A refreshed token is on the stick seconds later, so a pulled stick or a power
+   cut loses little.
+2. "Lock" in the vault menu and the start menu's "Shut down" run `pa-vault lock`: save,
+   then delete the decrypted secrets and sign-in files. If the stick cannot be reached it
+   says so and wipes anyway.
+3. `pocketagent-vault-shutdown.service` runs `pa-vault lock` at every shutdown and
+   reboot, however it was started.
+
+`pa-vault` holds a lock (`flock`) while it saves, so these never write at the same time.
+
+**Agent-guided setup.** The partition carries a Claude Code skill
+(`.claude/skills/pocketagent-setup/SKILL.md`) and an `AGENTS.md` (with `CLAUDE.md` and
+`GEMINI.md` importing it) that point other agents to the same steps. Open the drive in an
+agent on your own computer and ask it to set up the stick. The agent may run `status`,
+`reports list`, `version` and `help`; everything that takes or shows a secret the person
+runs in a terminal of their own. `pocketagent-setup` enforces that: creating the vault or
+changing the passphrase refuses unless standard input and output are a terminal, so a
+passphrase is never printed into an agent's tool call, and every passphrase and token
+prompt reads from the terminal without echo.
+
+**Not built yet:** a check on real hardware that Windows and macOS mount the appended
+partition (MVP work package 2), and the menu item on the stick that starts an agent with
+the setup skill.
+
+## Debloat an installed Windows
+
+Design and reasons: [decision 0004](decisions/0004-debloat-inside-windows.md).
+
+`debloat/` goes on the `POCKETAGENT` partition as is (`build.sh`; `check-iso.sh` checks it):
+`pocketagent-debloat.ps1`, `Start-Debloat.cmd` (double-click; starts the script in Windows
+PowerShell with `-ExecutionPolicy Bypass` for this run only) and `README.txt`. It runs inside
+Windows, never from the stick's Linux.
+
+1. It restarts itself elevated (UAC) in Windows PowerShell 5.1 when needed.
+2. It checks every item of its list against the PC: `todo`, `done` or `absent` (an app that
+   is not installed, a service that does not exist). Only `todo` items are offered, so a
+   second run offers nothing that is done.
+3. The person switches items by number; `i N` shows every package, registry value and
+   service the item changes, with its value now. Then the plan, and "yes".
+4. A restore point: System Protection on for the system drive (the Windows default), the
+   24-hour limit on restore points lifted for this one call and put back, and a check that a
+   new one exists. No restore point, no changes. `-NoRestorePoint` skips it for a test VM or a
+   Windows Server; the plan says so.
+5. Each item is applied, each change recorded with its value before and after, a failure
+   recorded without stopping the rest. Then every item is checked again.
+6. The log: a transcript and a JSON with every change, in `%ProgramData%\pocketagent\debloat`.
+   Nothing is copied to the stick.
+
+The list (`Get-DebloatCatalog` in the script; `-List` prints it with the state on a PC):
+
+| Group | Items |
 | --- | --- |
-| pocketagent | the ISO image, written as is (read-only) |
-| POCKETAGENT-DATA (FAT32) | readable from Windows and macOS: settings, Wi-Fi, reports |
-| persistence (ext4, optionally LUKS) | `~/work` and sign-ins across boots (live-boot persistence) |
-| (optional) installer | a Windows or Linux installer |
+| Apps | Preinstalled Microsoft apps (Clipchamp, News, Weather, Solitaire, Tips, the Microsoft 365 hub, Teams personal, Copilot, ...) and promoted apps of other companies (Spotify, Disney+, TikTok, ...). Removed for every user and from the provisioned image. Media Player, Outlook, To Do, Phone Link, Xbox, Get Help and WhatsApp are off by default. |
+| Ads | Suggestions and recommendations in Start and Settings, silent app installs, lock screen tips, the "finish setting up" screens, File Explorer notices, Bing results in Start search, the Widgets board. |
+| Privacy | Diagnostic data at "required", tailored experiences, advertising ID, activity history, typing data. Recall (Copilot+ PCs) and the DiagTrack service are off by default. |
+
+Never removed (`$ProtectedPackages`, checked by the tests): the Store, App Installer
+(winget), Windows Security, Notepad, Terminal, Calculator, Photos, Paint, Snipping Tool,
+Camera, the Xbox sign-in, frameworks and media codecs. Not done at all: the account (local
+or Microsoft), OneDrive, Edge, drivers, files.
+
+`-Only id,id` offers just those items; `-Yes` (only with `-Only`) skips the questions.
+
+Tests: `debloat/tests/` (Pester 5, with fakes for everything Windows) and
+PSScriptAnalyzer in the CI job `debloat`; the CI job `debloat-windows` runs the script on a
+Windows runner in Windows PowerShell 5.1: `-List`, then registry items twice, and the second
+run must find nothing to do.
+
+## The stick
+
+Design and reasons: [decision 0003](decisions/0003-stick-layout.md). Written from the image,
+the stick has the first three MBR slots; `pocketagent-setup layout` (at home, or
+"Prepare the stick's free space" in the menu, which runs `pa-layout`) divides the rest:
+
+| Where | Partition | File system | Purpose |
+| --- | --- | --- | --- |
+| slot 1 | the ISO image | ISO 9660 | the live system, written as is |
+| slot 2 | the EFI partition inside the ISO | FAT | shim and grub, for UEFI boot |
+| slot 3 | `POCKETAGENT`, 256 MiB | FAT32 | the vault, its setup tool and the encrypted reports (see "The vault") |
+| slot 4, from 8 GiB | extended partition | | holds the logical partitions below |
+| logical | `PA-WINDOWS`, 8 GiB | FAT32 | the Windows installer, `install.wim` split under 4 GiB |
+| logical | `PA-LINUX1` to `PA-LINUX3`, 8 GiB each | FAT32 | one Linux installer each, booting with its own shim |
+| logical | `PA-DATA`, the rest | exFAT | `models/` (local models), `isos/` (the downloaded ISOs) |
+
+The first 8 GiB belong to the image: the layout writes nothing there but slot 4 in sector
+0, and `check-iso.sh` checks that the image stays inside them and leaves slot 4 free.
+Fewer Linux slots on a smaller stick (`--linux=N`); under 32 GB it refuses.
+
+**How it is written.** On Linux and on the stick, `pocketagent-setup` writes the extended
+boot records itself (sector 0 last, so a write that stops halfway changes nothing), tells
+the kernel with `partx`, and formats with `mkfs.fat` and `mkfs.exfat`. On Windows it runs a
+`diskpart` script, as administrator. macOS cannot make logical partitions: use the menu.
+
+**Safety.** It works only on the disk under the `POCKETAGENT` drive it was started from:
+a removable USB disk (on the stick: the boot disk) whose image is called `POCKETAGENT`,
+with the FAT32 `POCKETAGENT` partition in slot 3 and slot 4 free. It shows the layout and
+asks the person to type the disk's name; without a terminal it refuses. It keeps the
+vault in memory, and afterwards checks that slots 1 to 3 and the vault are unchanged.
+
+**After an image update** sector 0 is the image's own again and slot 4 is empty, but the
+partitions at 8 GiB are untouched. `pocketagent-setup layout` finds them and puts slot 4
+back without formatting anything.
+
+Not built yet: filling the slots (installers, work package C) and `models/` (local
+models, work package D); persistence for `~/work` (roadmap M2), later a file on `PA-DATA`
+or a slot of its own.

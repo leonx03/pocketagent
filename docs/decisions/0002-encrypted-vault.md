@@ -36,10 +36,12 @@ Windows, macOS and Linux. It holds:
 
 ```
 POCKETAGENT/
+  POCKETAGENT.txt             what the drive is; pocketagent-setup looks for it
   setup/                      pocketagent-setup for Windows, macOS and Linux
   vault/identity.age          the vault key, encrypted with your passphrase
   vault/recipient.txt         the matching public key (not secret)
-  vault/secrets.age           tokens, API keys and agents' credential files
+  vault/secrets/NAME.age      one file per token or API key (amended 2026-12-18)
+  vault/files/NAME.age        one file per agent sign-in file (second amendment)
   reports/*.md.age            reports, each encrypted
 ```
 
@@ -123,6 +125,36 @@ Limits that bound the damage of a leaked token:
 - For API keys, set a spending limit at the provider.
 - A lost-stick checklist: revoke each key or token at every provider whose agent was signed
   in. To be written per provider and verified.
+
+## Amendment, 2026-12-18: one file per secret
+
+The first build stores each secret in its own file, `vault/secrets/NAME.age`, instead of
+one `secrets.age`. Adding or replacing a token then needs only the public key, on your
+computer as well as on the stick, without decrypting the others first. File names show
+which agents are signed in; that was already visible from the sizes. Credential files of
+agents (when they come) get their own files the same way.
+
+## Second amendment, 2026-12-18: when the stick writes back
+
+Part 2 of the vault settles three things the decision left open:
+
+- **Only an unlocked session writes sign-ins back.** Refreshed sign-in files, and a first
+  sign-in made on the stick, go into the vault only when the vault was unlocked in this
+  session. A sign-in made while it stayed locked (on a machine you help someone with,
+  perhaps with their account) is never stored. A sign-in file the agent deletes (it
+  signed out) is removed from the vault too.
+- **Saved as it changes, not only at lock.** Encrypting needs only the public key, so a
+  path unit saves a refreshed sign-in file or a new report seconds after it is written,
+  and lock and shutdown save once more. A stick pulled out early loses little; with
+  sign-ins whose refresh tokens rotate, that is the difference between signed in and
+  signing in again.
+- **Reports never overwrite each other.** Report names repeat across machines (the
+  inventory is named by date), so a report that is new in a boot gets the next free name
+  on the stick instead of replacing an earlier one. Reports are encrypted only when the
+  stick has a vault; without one they stay in RAM only, never in plain text on the stick.
+
+The setup skill on the partition can only guide: `pocketagent-setup` refuses to create a
+vault or show a passphrase without a terminal, which an agent's tool calls do not have.
 
 ## Alternatives considered
 

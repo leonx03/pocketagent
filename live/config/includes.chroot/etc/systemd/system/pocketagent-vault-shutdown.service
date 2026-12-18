@@ -1,0 +1,19 @@
+# At shutdown or reboot, however it is started: save refreshed sign-ins and reports to the
+# stick, then wipe the decrypted copies (pa-vault lock). The menu's "Shut down" already
+# locks; this catches `sudo poweroff`, the power button and Ctrl+Alt+Del.
+# It starts at boot and does nothing; its ExecStop is the work. Ordered after the disk
+# guard and local file systems, so at shutdown it stops before they do.
+[Unit]
+Description=pocketagent: save and lock the vault at shutdown
+After=local-fs.target pocketagent-diskguard.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=agent
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/pa-vault lock
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target

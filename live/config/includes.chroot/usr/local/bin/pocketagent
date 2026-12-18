@@ -2,7 +2,7 @@
 # pocketagent: the start menu on the stick. Get online, check the disks, pick an agent.
 #
 #   pocketagent           open the menu
-#   pocketagent status    print Secure Boot, network, disk guard, remote help and agent versions
+#   pocketagent status    print Secure Boot, network, disk guard, remote help, vault and agent versions
 #   pocketagent --help    this text
 set -uo pipefail
 
@@ -14,6 +14,7 @@ TMUXCONF=/etc/pocketagent/tmux.conf
 # By full path: a normal user's PATH on Debian has no sbin directories.
 DISKGUARD=/usr/local/sbin/pa-diskguard
 INVENTORY=/usr/local/sbin/pa-inventory
+VAULT=/usr/local/bin/pa-vault
 
 secure_boot() {
 	local s
@@ -45,6 +46,7 @@ status_text() {
 	printf 'Network:     %s\n' "$(network)"
 	printf 'Disk guard:  %s\n' "$("$DISKGUARD" status --short 2>/dev/null || echo unknown)"
 	printf 'Remote help: %s\n' "$(pa-remote-help status --short 2>/dev/null || echo unknown)"
+	printf 'Vault:       %s\n' "$("$VAULT" status --short 2>/dev/null || echo unknown)"
 }
 
 # Lines "command|package|label" for every agent that is actually installed.
@@ -59,18 +61,27 @@ pause() { read -r -p "Press Enter to go back to the menu. " _; }
 
 # The banner, the agent, and a pause so its last words stay on screen. Runs inside tmux.
 run_agent() {
-	local cmd=$1 signin="open the link it shows on your phone or another machine."
+	local cmd=$1 signin="when it asks, open the link it shows on your phone or another machine." from_vault=
 	case ${TMUX:-} in
 		*/pocketagent,*)
-			signin="F11 shows its link as a QR code for your phone.
+			signin="when it asks, F11 shows its link as a QR code for your phone.
   If it then asks for a code, type the one your phone shows."
 			;;
 	esac
+	# Sign-ins from the unlocked vault (decision 0002): only this agent's, as the
+	# environment variables it reads.
+	from_vault=$("$VAULT" env "$cmd" 2>/dev/null || true)
+	if [ -n "$from_vault" ]; then
+		eval "$from_vault"
+		signin="signed in from the vault, nothing to do."
+	else
+		signin="$signin
+  Without an unlocked vault the sign-in is gone after a reboot."
+	fi
 	cat <<EOF
 Starting $cmd in $WORK.
 
-- Sign in when it asks: $signin
-  Nothing is stored on the stick; the sign-in is gone after a reboot.
+- Sign-in: $signin
 - The rules it follows: $RULES
 - The machine's disks are read-only. To let the agent write to one, switch to
   a second console with Alt+F2 and run there: sudo pa-diskguard allow /dev/DISK
@@ -134,6 +145,16 @@ menu() {
 	# Right after boot NetworkManager may still be bringing up a cable. Wait for its start-up
 	# (quick when there is nothing to connect), so the first status is right.
 	nm-online -s -q -t 15 2>/dev/null || true
+	# A stick with a locked vault: offer to unlock it once, before the first agent starts.
+	case $("$VAULT" status --short 2>/dev/null) in
+		locked*)
+			if whiptail --title pocketagent --yesno \
+				"This stick has a vault with your sign-ins.\n\nUnlock it now? You type its passphrase next." 11 64; then
+				clear
+				"$VAULT" unlock || pause
+			fi
+			;;
+	esac
 	while true; do
 		items=()
 		while IFS='|' read -r cmd _ label; do
@@ -141,25 +162,36 @@ menu() {
 		done < <(installed_agents)
 		items+=(
 			network "Connect to Wi-Fi or check the network"
+			vault "Vault: unlock, lock or set up your sign-ins"
 			remote "Remote help over SSH: let a helper log in, or stop it"
 			disks "Show the disks and the disk guard"
 			inventory "Machine inventory: a read-only report"
+			layout "Prepare the stick's free space for installers and models"
 			shell "Open a shell (type 'pocketagent' to come back)"
 			poweroff "Shut down"
 		)
-		choice=$(whiptail --title "pocketagent" --notags --menu "$(status_text)" 22 72 11 \
+		choice=$(whiptail --title "pocketagent" --notags --menu "$(status_text)" 24 72 12 \
 			"${items[@]}" 3>&1 1>&2 2>&3) || choice=shell
 		case $choice in
 			network) nmtui ;;
+			vault) "$VAULT" ;;
 			remote) pa-remote-help ;;
 			disks) show_disks ;;
 			inventory) show_inventory ;;
+			layout)
+				clear
+				pa-layout || true
+				read -r -p "Press Enter to return to the menu. " _
+				;;
 			shell)
 				clear
 				echo "Type 'pocketagent' to open the menu again."
 				return 0
 				;;
-			poweroff) sudo systemctl poweroff ;;
+			poweroff)
+				"$VAULT" lock >/dev/null 2>&1 || true
+				sudo systemctl poweroff
+				;;
 			*) launch "$choice" ;;
 		esac
 	done

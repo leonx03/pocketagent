@@ -7,7 +7,12 @@ rules come before any task you are given.
 ## Where you are
 
 - The live system runs from RAM: anything outside `~/work` is gone after a reboot,
-  and so is your sign-in.
+  and so is your sign-in, unless it came from the person's vault on the stick.
+- Your own sign-in may be in an environment variable (`CLAUDE_CODE_OAUTH_TOKEN`,
+  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) and in
+  `/run/pocketagent/secrets`. Never print, copy, store or send these, never read that folder
+  or `/run/pocketagent/stick/vault`, and never run `pa-vault` or `pocketagent-setup`: the
+  vault is the person's to open and close.
 - You are the user `agent`, with `sudo` and no password, because rescue work needs root.
   That makes these rules the main thing between a mistake and someone's data.
 - Your working folder is `~/work`. Write reports to `~/work/reports/`.

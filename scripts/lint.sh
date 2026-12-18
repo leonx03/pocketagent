@@ -14,6 +14,8 @@ files=(
 	"$inc/usr/local/bin/pa-remote-help"
 	"$inc/usr/local/sbin/pa-inventory"
 	"$inc/usr/local/bin/pa-qr"
+	"$inc/usr/local/bin/pa-vault"
+	"$inc/usr/local/bin/pa-layout"
 	"$inc/etc/profile.d/pocketagent.sh"
 	# The hardware workshop (pa-workshop); its Python part is tested below.
 	"$inc/usr/local/sbin/pa-workshop"
@@ -52,7 +54,7 @@ if command -v pwsh >/dev/null; then
 			foreach ($e in $errors) { "syntax error: {0}:{1}: {2}" -f $f, $e.Extent.StartLineNumber, $e.Message; $failed = 1 }
 		}
 		exit $failed
-	}' scripts/*.ps1 || failed=1
+	}' scripts/*.ps1 debloat/*.ps1 debloat/tests/*.ps1 || failed=1
 else
 	echo "lint.sh: pwsh not installed; PowerShell scripts were not checked"
 fi

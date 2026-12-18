@@ -6,7 +6,15 @@ chmod 0755 /usr/local/bin/pocketagent /usr/local/sbin/pa-diskguard
 chmod 0644 /etc/profile.d/pocketagent.sh /etc/pocketagent/AGENTS.md /etc/pocketagent/agents.list
 chmod 0755 /usr/local/sbin/pa-inventory
 chmod 0755 /usr/local/bin/pa-qr
+# The vault (decision 0002): pocketagent-setup is copied in by scripts/build.sh.
+chmod 0755 /usr/local/bin/pa-vault /usr/local/bin/pocketagent-setup
+# Reports and refreshed sign-ins are saved to the vault as they change and at shutdown.
+chmod 0644 /etc/systemd/system/pocketagent-vault-save.path /etc/systemd/system/pocketagent-vault-save.service \
+	/etc/systemd/system/pocketagent-vault-shutdown.service
+systemctl enable pocketagent-vault-save.path pocketagent-vault-shutdown.service
 chmod 0644 /etc/pocketagent/tmux.conf
+# The stick layout (decision 0003): the menu's pa-layout runs pocketagent-setup layout.
+chmod 0755 /usr/local/bin/pa-layout
 
 # Disk guard: every disk of the machine starts read-only (docs/architecture.md, "Safety").
 systemctl enable pocketagent-diskguard.service
