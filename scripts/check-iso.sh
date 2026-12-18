@@ -40,19 +40,19 @@ echo "== $iso ($(du -h "$iso" | cut -f1))"
 
 # 1. Secure Boot chain: firmware -> shim (Microsoft) -> grub (Debian) -> kernel (Debian).
 if iso_get "$tmp/shim.efi" /EFI/boot/bootx64.efi /EFI/BOOT/BOOTX64.EFI || esp_get "$tmp/shim.efi" /EFI/boot/bootx64.efi; then
-	if signers "$tmp/shim.efi" | grep -q Microsoft; then ok "shim (bootx64.efi) is signed by Microsoft"; else bad "shim (bootx64.efi) is not signed by Microsoft"; fi
+	if grep -q Microsoft <<<"$(signers "$tmp/shim.efi")"; then ok "shim (bootx64.efi) is signed by Microsoft"; else bad "shim (bootx64.efi) is not signed by Microsoft"; fi
 else
 	bad "no bootx64.efi in the ISO or its EFI image"
 fi
 
 if iso_get "$tmp/grub.efi" /EFI/boot/grubx64.efi /EFI/BOOT/GRUBX64.EFI || esp_get "$tmp/grub.efi" /EFI/boot/grubx64.efi; then
-	if signers "$tmp/grub.efi" | grep -qi debian; then ok "grub (grubx64.efi) is signed by Debian"; else bad "grub (grubx64.efi) is not signed by Debian"; fi
+	if grep -qi debian <<<"$(signers "$tmp/grub.efi")"; then ok "grub (grubx64.efi) is signed by Debian"; else bad "grub (grubx64.efi) is not signed by Debian"; fi
 else
 	bad "no grubx64.efi in the ISO or its EFI image"
 fi
 
 if iso_get "$tmp/vmlinuz" /live/vmlinuz; then
-	if signers "$tmp/vmlinuz" | grep -qi debian; then ok "kernel (live/vmlinuz) is signed by Debian"; else bad "kernel (live/vmlinuz) is not signed by Debian"; fi
+	if grep -qi debian <<<"$(signers "$tmp/vmlinuz")"; then ok "kernel (live/vmlinuz) is signed by Debian"; else bad "kernel (live/vmlinuz) is not signed by Debian"; fi
 else
 	bad "no live/vmlinuz in the ISO"
 fi
@@ -119,7 +119,7 @@ fi
 part=$(bash "$ROOT/scripts/mbr-partitions.sh" "$iso" | awk '$2 == "0x0c" { print $3; exit }')
 if [ -n "$part" ]; then
 	img="$iso@@$((part * 512))"
-	if mlabel -i "$img" -s :: 2>/dev/null | grep -q 'POCKETAGENT'; then
+	if grep -q 'POCKETAGENT' <<<"$(mlabel -i "$img" -s :: 2>/dev/null)"; then
 		ok "POCKETAGENT partition (FAT32, label POCKETAGENT)"
 	else
 		bad "the appended FAT32 partition is not labelled POCKETAGENT"
