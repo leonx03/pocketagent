@@ -1,0 +1,9 @@
+# The local model (decision 0008): llama.cpp's Vulkan backend on AMD, Intel and NVIDIA
+# through Mesa (RADV, ANV, NVK), with Debian's signed kernel. No CUDA. llama.cpp itself is
+# installed by hooks/normal/5050-pocketagent-llama.hook.chroot.
+libvulkan1
+mesa-vulkan-drivers
+vulkan-tools
+# What llama.cpp's release build links against.
+libgomp1
+libssl3t64

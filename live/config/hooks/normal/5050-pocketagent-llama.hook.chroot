@@ -1,0 +1,36 @@
+#!/bin/sh
+# Install llama.cpp (llama-server with the Vulkan backend) from the project's own release,
+# pinned with its checksum like Node.js in 5000. Decision 0008: Vulkan only, no CUDA, so
+# Debian's signed kernel and Mesa's drivers are all it needs and Secure Boot stays on.
+# To update: pick a release on https://github.com/ggml-org/llama.cpp/releases and copy the
+# sha256 of llama-bNNNN-bin-ubuntu-vulkan-x64.tar.gz shown next to it.
+set -eu
+
+LLAMA_BUILD=b12939
+LLAMA_SHA256=059d59e6debfc0888d2784d99413688fc5d7f2cbf1f51077b2523f9264d8a447
+
+name="llama-${LLAMA_BUILD}-bin-ubuntu-vulkan-x64.tar.gz"
+tmp=$(mktemp -d)
+curl -fsSLo "$tmp/$name" "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_BUILD}/$name"
+echo "${LLAMA_SHA256}  $tmp/$name" | sha256sum -c -
+tar -xzf "$tmp/$name" -C "$tmp"
+
+# Everything in one folder: the binaries find their libraries next to them ($ORIGIN).
+rm -rf /opt/llama.cpp
+mkdir -p /opt/llama.cpp
+cp -a "$tmp/llama-${LLAMA_BUILD}/." /opt/llama.cpp/
+rm -rf "$tmp"
+ln -sf /opt/llama.cpp/llama-server /usr/local/bin/llama-server
+ln -sf /opt/llama.cpp/llama-cli /usr/local/bin/llama-cli
+ln -sf /opt/llama.cpp/llama-bench /usr/local/bin/llama-bench
+
+# Fail the build, not the stick: every library it needs must be in the image.
+missing=$(ldd /opt/llama.cpp/llama-server /opt/llama.cpp/libggml-vulkan.so | grep 'not found' || true)
+if [ -n "$missing" ]; then
+	echo "pocketagent: llama.cpp needs libraries the image lacks:" >&2
+	echo "$missing" >&2
+	exit 1
+fi
+version=$(/opt/llama.cpp/llama-server --version 2>&1 | sed -n 's/^version: //p')
+echo "llama.cpp: ${LLAMA_BUILD} (${version}), Vulkan" >>/etc/pocketagent/build-info
+echo "pocketagent: llama-server ${version}"
