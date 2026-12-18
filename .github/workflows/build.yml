@@ -41,6 +41,11 @@ jobs:
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "gofmt: the files above need formatting" >&2; exit 1; }
           go vet ./...
           go test ./...
+      - name: Test the stick layout on an image file
+        # pocketagent-setup layout (decision 0003) on a loop device: needs root.
+        run: |
+          sudo apt-get install -y dosfstools exfatprogs
+          sudo env "PATH=$PATH" bash scripts/test-layout.sh
       - name: Build for Windows, macOS and Linux
         env:
           POCKETAGENT_VERSION_SUFFIX: ${{ github.ref_type != 'tag' && format('.{0}', github.run_number) || '' }}
