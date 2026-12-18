@@ -83,6 +83,31 @@ on a real PC. Take a VM checkpoint first, so you can run it again from scratch.
 
 Note the Windows edition and version (`winver`) in the table below.
 
+## A fresh Windows from the stick
+
+For `pocketagent-setup windows` ([decision 0009](decisions/0009-fresh-windows-answer-file.md)).
+First in a Windows 11 VM, then on a real PC. In a VM without the stick: put
+`autounattend.xml` on a small second virtual disk or a virtual floppy (FAT), next to
+Microsoft's ISO.
+
+1. At home: `pocketagent-setup windows`. Keep the defaults, type a name, read the plan,
+   type `yes`. `autounattend.xml` is on `PA-WINDOWS`; open it in a text editor and read it.
+2. Start the Windows installer (firmware boot menu, `PA-WINDOWS`, Secure Boot on).
+   Windows Setup asks for the language, key, edition and **disk** as always.
+3. After the restarts: no Microsoft account screen, no privacy page; the account from
+   step 1 signs in without a password.
+4. A PowerShell window "pocketagent: finishing this new Windows" opens on the desktop
+   (write down: in front or behind, and whether UAC asked). It shows the list with the
+   chosen items ticked. Untick one, type `go`, `yes`. A restore point comes first.
+5. It asks for a password; set one. Sign out and in: the password is needed.
+6. Start shows no recommendations, the removed apps are gone, the Store opens and installs
+   an app, `winget --version` works.
+7. Run `C:\Windows\Setup\Scripts\pocketagent\pocketagent-firstlogon.ps1` again: the
+   debloat says "Nothing to do" (or offers only the one you unticked), no password question.
+8. On a Dutch (or other non-English) Windows: the account is an administrator
+   (`net localgroup administrators`).
+9. `pocketagent-setup windows remove`: the file is gone; the installer is a plain one.
+
 ## Results
 
 | Machine | Firmware | Wi-Fi | Image | Secure Boot boot | Wi-Fi works | Disk guard | Notes |

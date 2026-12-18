@@ -15,6 +15,10 @@ It creates the vault with a passphrase of six random words, shown once: write it
 down or keep it in your password manager. Then it stores your Claude Code token
 (from `claude setup-token`). Run it with `help` for the other commands.
 
+A fresh Windows from the stick, debloated: run `pocketagent-setup windows` and tick
+what it should do. It writes autounattend.xml to the PA-WINDOWS drive; nothing is
+hidden, and Windows Setup still asks which disk to use.
+
 On the target machine
 ---------------------
 Boot from the stick. The menu asks to unlock the vault: type the passphrase, and

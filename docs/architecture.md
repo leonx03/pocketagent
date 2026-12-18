@@ -293,6 +293,33 @@ PSScriptAnalyzer in the CI job `debloat`; the CI job `debloat-windows` runs the 
 Windows runner in Windows PowerShell 5.1: `-List`, then registry items twice, and the second
 run must find nothing to do.
 
+## A fresh Windows from the stick
+
+Design and reasons: [decision 0009](decisions/0009-fresh-windows-answer-file.md).
+`pocketagent-setup windows` (at home) shows five choices, all on by default: remove
+preinstalled apps, no ads, minimal diagnostic data, a local account, and ask at the first
+sign-in. The Microsoft Store always stays. It writes `autounattend.xml` to the root of
+`PA-WINDOWS`; `windows plan` prints it, `windows remove` deletes it.
+
+| Part | Where | What |
+| --- | --- | --- |
+| `setup/unattend.go` | Go, pure, tested | the choices, the plain-words summary, the answer file |
+| `setup/unattend_cmd.go` | Go | the list, finding `PA-WINDOWS` by label (or `--to`), writing |
+| `setup/unattend/pocketagent-firstlogon.ps1` | embedded in the binary, carried in the answer file | the first sign-in window: debloat with `-Only` the default items of the chosen groups, then a password |
+| `debloat/pocketagent-debloat.ps1` | read from the `POCKETAGENT` drive, carried in the answer file | the debloat script of 0004, unchanged |
+
+The answer file has no `windowsPE` settings (Windows Setup asks for the disk), a
+`specialize` command that writes the scripts from its `<Extensions>` to
+`C:\Windows\Setup\Scripts\pocketagent`, and in `oobeSystem` the local account (empty
+password), the hidden online-account screens, `ProtectYourPC` 3 and the first sign-in
+command.
+
+Tests: `setup/unattend_test.go` (every choice, valid XML, never a disk, key or password,
+the scripts come out as they went in), Pester in `setup/unattend/tests` (the item ids come
+from the real debloat list and never touch a protected package), and the CI job
+`unattend-windows`: on a Windows runner, the extract script writes the files and the first
+sign-in script dry-runs in Windows PowerShell 5.1.
+
 ## The stick
 
 Design and reasons: [decision 0003](decisions/0003-stick-layout.md). Written from the image,
