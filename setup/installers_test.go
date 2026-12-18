@@ -442,3 +442,43 @@ func TestWriteSlot(t *testing.T) {
 		t.Error("the slot list was not updated")
 	}
 }
+
+func TestClearDirKeepsOurAnswerFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("Autounattend.xml", "<!-- "+unattendMarker+" -->")
+	write("sources/install.swm", "old windows")
+	write("setup.exe", "old")
+	write("System Volume Information/x", "fs")
+	if err := clearDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	var left []string
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	if got := strings.Join(left, ","); got != "Autounattend.xml,System Volume Information" {
+		t.Fatalf("left after clearDir: %s", got)
+	}
+
+	// Someone else's answer file goes, like everything else in the slot.
+	write("autounattend.xml", "<unattend/>")
+	if err := os.Remove(filepath.Join(dir, "Autounattend.xml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "autounattend.xml")); !os.IsNotExist(err) {
+		t.Fatalf("a foreign answer file was kept: %v", err)
+	}
+}

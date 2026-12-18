@@ -461,7 +461,8 @@ Design and reasons: [decision 0009](decisions/0009-fresh-windows-answer-file.md)
 `pocketagent-setup windows` (at home) shows five choices, all on by default: remove
 preinstalled apps, no ads, minimal diagnostic data, a local account, and ask at the first
 sign-in. The Microsoft Store always stays. It writes `autounattend.xml` to the root of
-`PA-WINDOWS`; `windows plan` prints it, `windows remove` deletes it.
+`PA-WINDOWS`; `windows plan` prints it, `windows remove` deletes it. Filling the slot with a
+newer Windows (`installers`) keeps it.
 
 | Part | Where | What |
 | --- | --- | --- |

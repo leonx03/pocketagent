@@ -68,8 +68,8 @@ func cmdWindows(stick string, args []string) error {
 	}
 
 	if _, err := os.Stat(filepath.Join(dir, "sources")); err != nil {
-		fmt.Printf("Note: %s has no Windows installer yet (no sources folder). Put Windows there first\n"+
-			"(pocketagent-setup installers), then run this: filling the slot empties it, answer file included.\n\n", dir)
+		fmt.Printf("Note: %s has no Windows installer yet (no sources folder). The answer file is written anyway;\n"+
+			"it is used once the installer is there (pocketagent-setup installers keeps it).\n\n", dir)
 	}
 	debloat, err := os.ReadFile(filepath.Join(stick, "debloat", "pocketagent-debloat.ps1"))
 	if err != nil {
@@ -107,7 +107,6 @@ func cmdWindows(stick string, args []string) error {
 	}
 	fmt.Printf("Written: %s.\nStart the Windows installer from the firmware boot menu (%s); it follows these choices.\n", target, windowsLabel)
 	fmt.Println("To go back to a plain installer: pocketagent-setup windows remove")
-	fmt.Println("After putting a newer Windows in the slot (pocketagent-setup installers), run this again.")
 	return nil
 }
 

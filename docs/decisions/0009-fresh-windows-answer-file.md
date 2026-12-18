@@ -78,9 +78,10 @@ At the first sign-in a PowerShell window opens (`pocketagent-firstlogon.ps1`):
 
 - `pocketagent-setup` gets `windows` (setup/unattend*.go, setup/unattend/); one line in
   `main.go`.
-- Order: `pocketagent-setup installers` first, then `windows`. Filling the Windows slot
-  empties it ([decision 0007](0007-installers.md)), answer file included, so after a newer
-  Windows the person runs `windows` again; the tool says so.
+- Filling the Windows slot ([decision 0007](0007-installers.md)) empties it but keeps an
+  `autounattend.xml` that carries the marker "Written by pocketagent-setup windows", so the
+  order of `installers` and `windows` does not matter and a newer Windows keeps the choices.
+  Any other answer file goes with the old installer.
 - The answer file carries a copy of the debloat script as it was on the stick when written.
   After a stick update, run `pocketagent-setup windows` again for the newer list.
 - An `autounattend.xml` at the root of a removable drive is also read by a Windows Setup
