@@ -36,11 +36,25 @@ need_terminal() {
 
 is_on() { systemctl is-active --quiet "$SERVICE"; }
 
-# The addresses a helper can reach: IPv4 first, then IPv6 without the short-lived ones.
+# The addresses a helper can reach on the networks here: IPv4 first, then IPv6 without the
+# short-lived ones. Tailscale's address is apart (tailnet_address).
 addresses() {
-	ip -o -4 addr show scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }' || true
+	ip -o -4 addr show scope global 2>/dev/null |
+		awk '$2 != "tailscale0" { sub(/\/.*/, "", $4); print $4 }' || true
 	ip -o -6 addr show scope global 2>/dev/null |
-		awk '!/temporary|deprecated|tentative/ { sub(/\/.*/, "", $4); print $4 }' || true
+		awk '$2 != "tailscale0" && !/temporary|deprecated|tentative/ { sub(/\/.*/, "", $4); print $4 }' || true
+}
+
+# With Tailscale on (pa-vpn), a helper in the owner's tailnet reaches this address from
+# anywhere: pa-vpn lowers Tailscale's shields while remote help is on.
+tailnet_address() {
+	ip -o -4 addr show dev tailscale0 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4; exit }' || true
+}
+
+# Tailscale's shields follow remote help: down while it is on, up again when it stops.
+follow_tailscale() {
+	pa-vpn tailscale shields >/dev/null 2>&1 ||
+		echo "pa-remote-help: could not change Tailscale's shields (pa-vpn tailscale shields)" >&2
 }
 
 # "ED25519 SHA256:..." for each host key: what the helper's ssh shows at the first login.
@@ -58,22 +72,26 @@ helper() {
 }
 
 connect_text() {
-	local addr addrs
+	local addr addrs ts
 	mapfile -t addrs < <(addresses)
+	ts=$(tailnet_address)
 	echo "The helper logs in with:"
-	if [ "${#addrs[@]}" -eq 0 ]; then
+	if [ "${#addrs[@]}" -eq 0 ] && [ -z "$ts" ]; then
 		echo "  (no network address: connect this machine to a network first)"
 	fi
 	for addr in "${addrs[@]}"; do
 		echo "  ssh $USER_NAME@$addr"
 	done
+	if [ -n "$ts" ]; then
+		echo "  ssh $USER_NAME@$ts   (from your tailnet, through Tailscale)"
+	fi
 	echo
 	echo "At the first login their ssh shows the machine's key, one of:"
 	host_keys | sed 's/^/  /'
 }
 
 status_short() {
-	local addrs who
+	local addr addrs who
 	if ! is_on; then
 		echo "off"
 	elif [ ! -s "$KEYS" ]; then
@@ -81,7 +99,8 @@ status_short() {
 	else
 		mapfile -t addrs < <(addresses)
 		who=$(helper)
-		echo "ON for ${who:-a helper}: ssh $USER_NAME@${addrs[0]:-(no address)}"
+		addr=${addrs[0]:-$(tailnet_address)}
+		echo "ON for ${who:-a helper}: ssh $USER_NAME@${addr:-(no address)}"
 	fi
 }
 
@@ -170,6 +189,7 @@ start() {
 		box "The SSH server did not start. Remote help stays off.\n\nSee: journalctl -u $SERVICE"
 		return 1
 	fi
+	follow_tailscale
 
 	clear
 	echo "Remote help is ON for GitHub user $name."
@@ -187,6 +207,7 @@ stop() {
 	rm -f "$KEYS"
 	sudo systemctl stop "$SERVICE"
 	sudo pkill -x 'sshd|sshd-session|sshd-auth' || true
+	follow_tailscale
 }
 
 # The menu item: start remote help, or show it and offer to stop it.

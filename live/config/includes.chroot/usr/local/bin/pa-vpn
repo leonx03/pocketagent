@@ -7,7 +7,8 @@
 #   pa-vpn mullvad off
 #   pa-vpn tailscale on             join your tailnet
 #   pa-vpn tailscale off            leave it; the stick logs out of the tailnet
-#   pa-vpn off                      both off (the menu runs this before it shuts down)
+#   pa-vpn tailscale shields        shields down only while remote help is on (pa-remote-help runs it)
+#   pa-vpn off                      both off (at shut down, by the menu or the system)
 #   pa-vpn status [--short]         what is on
 #
 # The keys come from the unlocked vault: pa-vault add mullvad, pa-vault add tailscale.
@@ -33,7 +34,7 @@ RELAY_NAME='^[a-z0-9-]{1,40}$'
 COUNTRY='^[a-z]{2}$'
 
 die() { echo "pa-vpn: $*" >&2; exit 1; }
-usage() { sed -n '2,15s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,16s/^# \{0,1\}//p' "$0"; }
 pause() { read -r -p "Press Enter to continue. " _; }
 need_terminal() {
 	{ [ -t 0 ] && [ -t 1 ]; } || die "$1 needs a person at a terminal; an agent cannot do it for them"
@@ -42,7 +43,7 @@ need_terminal() {
 # --- Mullvad: plain WireGuard through NetworkManager ---------------------------------
 
 mullvad_is_on() {
-	nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx "$MULLVAD"
+	grep -qx "$MULLVAD" < <(nmcli -t -f NAME connection show --active 2>/dev/null)
 }
 
 mullvad_relay() { cat "$RUNDIR/mullvad-relay" 2>/dev/null || echo "a Mullvad server"; }
@@ -109,7 +110,7 @@ mullvad_on() {
 }
 
 mullvad_off() {
-	if nmcli -t -f NAME connection show 2>/dev/null | grep -qx "$MULLVAD"; then
+	if grep -qx "$MULLVAD" < <(nmcli -t -f NAME connection show 2>/dev/null); then
 		sudo nmcli connection down "$MULLVAD" >/dev/null 2>&1 || true
 		sudo nmcli connection delete "$MULLVAD" >/dev/null 2>&1 || true
 	fi
@@ -117,6 +118,21 @@ mullvad_off() {
 }
 
 # --- Tailscale --------------------------------------------------------------------------
+
+# Remote help (pa-remote-help) runs the SSH server; only a person at a terminal starts it.
+remote_help_on() { systemctl is-active --quiet ssh.service; }
+
+# Shields up: nothing in the tailnet reaches the stick. While remote help is on, shields
+# down, so the helper can reach the SSH server (keys only) through Tailscale as well, from
+# wherever they are, without a port opened on this network. Nothing else listens: the local
+# model answers on 127.0.0.1 only.
+shields_up() { if remote_help_on; then echo false; else echo true; fi; }
+
+# Make the shields follow remote help; pa-remote-help runs this when it starts and stops.
+tailscale_shields() {
+	tailscale_is_on || return 0
+	sudo tailscale set --shields-up="$(shields_up)"
+}
 
 tailscale_is_on() {
 	systemctl is-active --quiet tailscaled.service &&
@@ -128,9 +144,9 @@ tailscale_on() {
 	need_terminal "turning Tailscale on"
 	command -v tailscale >/dev/null || die "Tailscale is not on this stick"
 	sudo systemctl start tailscaled.service
-	# Shields up: the stick reaches the tailnet, nothing in the tailnet reaches the stick.
-	# No MagicDNS: tailscaled and NetworkManager would both write /etc/resolv.conf.
-	args=(--hostname="$TS_HOSTNAME" --shields-up --accept-dns=false --accept-routes=false)
+	# Shields up unless remote help is on (shields_up). No MagicDNS: tailscaled and
+	# NetworkManager would both write /etc/resolv.conf.
+	args=(--hostname="$TS_HOSTNAME" --shields-up="$(shields_up)" --accept-dns=false --accept-routes=false)
 	if [ -r "$SECRETS/TS_AUTHKEY" ]; then
 		# By file, so the key is never on a command line.
 		sudo tailscale up "${args[@]}" --auth-key="file:$SECRETS/TS_AUTHKEY" ||
@@ -140,6 +156,9 @@ tailscale_on() {
 	fi
 	echo
 	echo "Tailscale is ON. This stick: $(tailscale ip -4 2>/dev/null | head -n1)"
+	if remote_help_on; then
+		echo "Remote help is on: the helper can also log in through Tailscale, from your tailnet."
+	fi
 	echo "Your tailnet:"
 	tailscale status --peers 2>/dev/null | sed 's/^/  /' || true
 }
@@ -178,7 +197,8 @@ tailscale_signin() {
 tailscale_off() {
 	if systemctl is-active --quiet tailscaled.service; then
 		# Logging out removes the stick from the tailnet at once, not when it times out.
-		sudo tailscale logout >/dev/null 2>&1 || true
+		# At most 15 s: without a network the logout cannot reach Tailscale anyway.
+		sudo timeout 15 tailscale logout >/dev/null 2>&1 || true
 		sudo systemctl stop tailscaled.service
 	fi
 }
@@ -188,7 +208,11 @@ tailscale_off() {
 status_short() {
 	local m=off t=off
 	mullvad_is_on && m="on ($(mullvad_relay))"
-	tailscale_is_on && t="on ($(tailscale ip -4 2>/dev/null | head -n1))"
+	if tailscale_is_on; then
+		t="on ($(tailscale ip -4 2>/dev/null | head -n1)"
+		remote_help_on && t+=", open for remote help"
+		t+=")"
+	fi
 	echo "Mullvad $m, Tailscale $t"
 }
 
@@ -231,6 +255,10 @@ case ${1:-} in
 		case ${2:-} in
 			on) "${1}_on" "${3:-}" ;;
 			off) "${1}_off" ;;
+			shields)
+				[ "$1" = tailscale ] || die "usage: pa-vpn $1 on|off"
+				tailscale_shields
+				;;
 			*) die "usage: pa-vpn $1 on|off" ;;
 		esac
 		;;

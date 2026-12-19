@@ -1,0 +1,18 @@
+# At shutdown or reboot, however it is started: turn Mullvad and Tailscale off (pa-vpn off),
+# so the stick leaves the tailnet at once instead of when Tailscale notices it is gone. The
+# menu's "Shut down" already does; this catches `sudo poweroff`, the power button and
+# Ctrl+Alt+Del. It starts at boot and does nothing; its ExecStop is the work. Ordered after
+# NetworkManager and tailscaled, so at shutdown it stops before them, while the network is up.
+[Unit]
+Description=pocketagent: turn the VPNs off at shutdown
+After=network.target NetworkManager.service tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/pa-vpn off
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target
