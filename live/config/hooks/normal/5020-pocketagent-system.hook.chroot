@@ -39,6 +39,9 @@ systemctl enable pocketagent-diskguard.service
 chmod 0755 /usr/local/bin/pa-remote-help
 # VPN (decision 0005): Mullvad and Tailscale, off at boot; the menu's pa-vpn turns them on.
 chmod 0755 /usr/local/bin/pa-vpn
+# At shutdown, however it is started, pa-vpn off: the stick leaves the tailnet at once.
+chmod 0644 /etc/systemd/system/pocketagent-vpn-shutdown.service
+systemctl enable pocketagent-vpn-shutdown.service
 chmod 0644 /etc/ssh/sshd_config.d/pocketagent.conf
 systemctl disable ssh.service ssh.socket
 rm -f /etc/ssh/ssh_host_*

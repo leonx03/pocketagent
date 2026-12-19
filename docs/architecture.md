@@ -273,6 +273,13 @@ Picking the item again stops it: it removes the keys, stops the server and ends 
 sessions (`ssh.service` alone leaves them running). A reboot stops it too. The menu and
 `pocketagent status` show whether it is on.
 
+**Over Tailscale.** On a network that is not yours the helper often cannot reach the
+machine's own address (NAT, a guest Wi-Fi). With Tailscale on (VPN, below), remote help
+also shows the stick's tailnet address, `ssh agent@100.x.y.z`, for a helper in your
+tailnet. Tailscale keeps its shields up, except while remote help is on: then
+`pa-remote-help` lowers them (`pa-vpn tailscale shields`), and raises them again when it
+stops. Nothing but the SSH server listens: the local model answers on 127.0.0.1 only.
+
 What keeps it narrow:
 
 - openssh-server is on the stick, but not enabled at boot.
@@ -289,7 +296,7 @@ What keeps it narrow:
 ## VPN
 
 **VPN** in the menu (`pa-vpn`) turns two VPNs on or off, each on its own. Both are off
-at every boot, and the menu's shut down turns them off. Design and reasons:
+at every boot and turned off at shutdown. Design and reasons:
 [decision 0005](decisions/0005-vpn.md).
 
 - **Mullvad** hides the machine's IP address. It is plain WireGuard through
@@ -301,11 +308,13 @@ at every boot, and the menu's shut down turns them off. Design and reasons:
 - **Tailscale** reaches your own computers. The package comes from Tailscale's repository
   (hook `5040-pocketagent-vpn`); `tailscaled` is off at boot. On: join with the auth key
   from the vault, or show the sign-in link as a QR code. Shields up (nothing in the
-  tailnet reaches the stick) and no MagicDNS (use the 100.x addresses it shows). Off logs
-  out, so the stick leaves the tailnet at once.
+  tailnet reaches the stick, except the SSH server while remote help is on) and no
+  MagicDNS (use the 100.x addresses it shows). Off logs out, so the stick leaves the
+  tailnet at once.
 
 Turning one on needs a person at a terminal, as remote help does. The menu and
-`pocketagent status` show what is on.
+`pocketagent status` show what is on. At shutdown, by the menu or any other way
+(`pocketagent-vpn-shutdown.service`), both are turned off.
 
 ## Secrets
 

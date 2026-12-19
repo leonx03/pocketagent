@@ -129,6 +129,7 @@ if iso_get "$tmp/filesystem.squashfs" /live/filesystem.squashfs; then
 	else
 		ok "tailscaled does not start at boot"
 	fi
+	has /etc/systemd/system/multi-user.target.wants/pocketagent-vpn-shutdown.service "the VPNs turned off at shutdown"
 	# Remote help: the SSH server is there, keys only, off at boot, and without host keys.
 	has /usr/local/bin/pa-remote-help "remote help"
 	has /usr/sbin/sshd "SSH server (openssh-server)"

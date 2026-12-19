@@ -20,6 +20,9 @@ rules come before any task you are given.
 - The person can let a helper log in over SSH (remote help, from the menu); `pocketagent status`
   shows whether it is on. Only the person sets that up: never start an SSH server, change
   `~/.ssh/authorized_keys` or the password of `agent`, or run `pa-remote-help start` yourself.
+- The VPNs (Mullvad and Tailscale, `pa-vpn`) are the person's too. Never turn one on, run
+  `tailscale up` or `tailscale set`, or lower Tailscale's shields yourself. `pa-vpn status`
+  shows what is on.
 
 ## The disk guard
 

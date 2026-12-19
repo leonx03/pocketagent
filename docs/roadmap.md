@@ -93,6 +93,8 @@ detail in [mvp.md](mvp.md); it takes M0 and M1 and pulls in parts of M2, M4 and 
   - On after setup, with a menu item to turn it off and its state in `pocketagent status`.
   - Tailscale itself pinned and checked like Node.js: a fixed version from
     pkgs.tailscale.com with its checksum.
+  - [x] Tailscale from the menu, on only when you turn it on (decision 0005), and remote
+    help through it: shields down only while remote help is on.
 - [ ] **A local model on the machine's own graphics card** (owner's idea, 2026-12-18):
   llama.cpp's `llama-server` on the stick, a model sized to the card's memory, and the
   agents pointed at it (opencode and Codex take an OpenAI-compatible endpoint). Works
