@@ -127,9 +127,14 @@ launch() {
 	fi
 	clear
 	# In tmux, where F11 shows the sign-in link as a QR code (pa-qr). The session ends with
-	# the agent. If tmux does not start, the agent runs without it.
+	# the agent. If tmux does not start, the agent runs without it. With the local model the
+	# status bar shows the tokens per second of its last answer (pa-model speed).
+	local -a status=()
+	if [ "$mode" = local ]; then
+		status=(\; set-option status-interval 5 \; set-option status-right "#($MODEL speed)  F11: sign-in link as QR ")
+	fi
 	if [ -n "${TMUX:-}" ] ||
-		! tmux -u -L pocketagent -f "$TMUXCONF" new-session -n "$cmd" -c "$WORK" "$0" run "$cmd" "$mode"; then
+		! tmux -u -L pocketagent -f "$TMUXCONF" new-session -n "$cmd" -c "$WORK" "$0" run "$cmd" "$mode" "${status[@]}"; then
 		run_agent "$cmd" "$mode"
 	fi
 }
@@ -198,7 +203,7 @@ field() {
 # $1: show "Skip" next to "Unlock" (the first menu after boot); $2: the id to select.
 menu_spec() {
 	local first=$1 focus=$2
-	local sb net disks vault model remote vpn level line cmd label name provider signin signin_level
+	local sb net disks vault model speed remote vpn level line cmd label name provider signin signin_level
 	local -a agents=()
 	sb=$(secure_boot)
 	net=$(network)
@@ -249,6 +254,8 @@ menu_spec() {
 	echo "card|Now|$(field "$model")|$([ "$model" = off ] && echo info || echo ok)"
 	echo "action|local|Pick, load or stop a model|advice for this card"
 	if "$MODEL" running 2>/dev/null; then
+		speed=$("$MODEL" speed 2>/dev/null || true)
+		echo "card|Speed|$(field "${speed:-after its first answer}")|info"
 		for line in "${agents[@]}"; do
 			IFS='|' read -r cmd _ label <<<"$line"
 			case $cmd in opencode | codex) echo "action|$cmd@local|$(field "${label%% (*}") with the local model|no sign-in" ;; esac

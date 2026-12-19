@@ -56,7 +56,9 @@ With a stick that has `PA-DATA` (decision 0003), Secure Boot on:
    `pa-model status` how many layers went to the GPU.
 4. **Offline**: unplug the network, start "opencode, with the local model", ask a small
    question. Then the same with Codex.
-5. **Speed**: `sudo journalctl -u pocketagent-llama | grep 'tokens per second' | tail -n 2`.
+5. **Speed**: after an answer, the agent's status bar and the menu's "Local model" pane show
+   its tokens per second; `pa-model status` adds the prompt's. The raw lines:
+   `sudo journalctl -u pocketagent-llama | grep 'tokens per second' | tail -n 2`.
 6. **Stop**: "Local model" → stop. The menu's status says off.
 
 ## Testing from another computer over SSH

@@ -2,7 +2,8 @@
 # pa-model: a local model on this machine's graphics card, with llama.cpp (decision 0008).
 #
 #   pa-model                 pick a model, with advice for this machine; load it, or stop it
-#   pa-model status          which model runs, and where   (--short: one line for the menu)
+#   pa-model status          which model runs, where, and how fast (--short: one line for the menu)
+#   pa-model speed           tokens per second of the last answer, e.g. "42 tok/s" (empty before one)
 #   pa-model stop            stop the local model
 #   pa-model running         exit status 0 when a model is loaded and answers
 #   pa-model gpus            the graphics cards llama.cpp can use: name, MiB, kind (tab-separated)
@@ -24,7 +25,7 @@ LABEL=PA-DATA
 TITLE="Local model"
 
 die() { echo "pa-model: $*" >&2; exit 1; }
-usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,14s/^# \{0,1\}//p' "$0"; }
 
 # --- the graphics cards ------------------------------------------------------------------
 
@@ -101,10 +102,12 @@ running() { curl -fsS --max-time 2 "$URL/health" >/dev/null 2>&1; }
 loaded_id() { sed -n 's/^PA_MODEL_ID=//p' "$ENVFILE" 2>/dev/null || true; }
 
 status_short() {
+	local tps
 	if ! systemctl is-active --quiet "$UNIT"; then
 		echo "off"
 	elif running; then
-		echo "$(loaded_id) is loaded (offline, 127.0.0.1:8080)"
+		tps=$(speed)
+		echo "$(loaded_id) is loaded (offline, 127.0.0.1:8080)${tps:+, $tps}"
 	else
 		echo "$(loaded_id) is loading"
 	fi
@@ -114,6 +117,41 @@ status_short() {
 placement() {
 	sudo journalctl -u "$UNIT" -b --no-pager -o cat 2>/dev/null |
 		grep -E 'offloaded [0-9]+/[0-9]+ layers to GPU|using device Vulkan|Vulkan[0-9]+ model buffer size' | tail -n 3 || true
+}
+
+# llama-server's log since the model was last loaded. PA_MODEL_LOG (a file) stands in for
+# it in scripts/test-pa-model.sh.
+server_log() {
+	local id
+	if [ -n "${PA_MODEL_LOG:-}" ]; then
+		cat "$PA_MODEL_LOG"
+		return 0
+	fi
+	id=$(systemctl show -p InvocationID --value "$UNIT" 2>/dev/null) || return 0
+	[ -n "$id" ] || return 0
+	sudo -n journalctl -b --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$id" 2>/dev/null || true
+}
+
+# The speed of the last answer, from the timings llama-server logs after each one:
+#   prompt eval time =   30.61 ms /     9 tokens (    3.40 ms per token,   294.03 tokens per second)
+#          eval time =  426.69 ms /    32 tokens (   13.33 ms per token,    75.00 tokens per second)
+# "75 tok/s" (writing the answer); with --long a sentence that names reading the prompt too.
+# Nothing before the first answer.
+speed() {
+	server_log | awk -v long="${1:-}" '
+		function tps(line) {
+			if (!match(line, /[0-9.]+ tokens per second/)) return ""
+			return substr(line, RSTART, RLENGTH - 18) + 0
+		}
+		/prompt eval time =/ { v = tps($0); if (v != "") p = v; next }
+		/eval time =/ { v = tps($0); if (v != "") g = v }
+		END {
+			if (g == "") exit
+			if (long == "") { printf "%.0f tok/s\n", g; exit }
+			printf "Speed of the last answer: %.1f tokens per second", g
+			if (p != "") printf " (reading the prompt: %.0f tokens per second)", p
+			printf "\n"
+		}'
 }
 
 stop() {
@@ -259,8 +297,10 @@ case ${1:-} in
 		if [ "${2:-}" = --short ]; then status_short; else
 			echo "Local model: $(status_short)"
 			placement
+			speed --long
 		fi
 		;;
+	speed) speed ;;
 	stop) stop ;;
 	running) running ;;
 	gpus) gpus ;;
