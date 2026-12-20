@@ -11,5 +11,6 @@ the build.
   local checkout, outside git (`.git/info/exclude`). Run `bash install.sh /path/to/repo`
   or `install.ps1`. The stick variant was dropped (PR 19, closed).
 
-The Windows build of pocketagent-setup that was in the folder is not in git; build it
-with `scripts/build-setup.sh`.
+- `repair/pocketagent-setup-windows-amd64.exe`: the Windows build of pocketagent-setup
+  from 2026-12-18 (sha256 c15faf34436fa22fb98bbf058c1122ec7107ab5085da45c6add8777172099204).
+  A newer one is built by `scripts/build-setup.sh`.
