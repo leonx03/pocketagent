@@ -27,6 +27,8 @@ configuration, `live/config/includes.chroot/` is what lands on the stick as is, 
 - **Safety first, for scripts too.** Anything that writes to a disk of the machine goes
   through the disk guard and asks first. Read-only is the default.
 - **No secrets in the image.** No keys, tokens or personal data, ever, also not in tests.
+  A test value has only the prefix of a real key (`tskey-TESTONLY`): a value in the full shape
+  sets off GitHub's secret scanning, and `scripts/lint.sh` refuses it.
 - **Secure Boot stays on.** Nothing that needs an unsigned kernel module or bootloader.
 - **Scripts:** bash for glue (`set -euo pipefail`), shellcheck clean, LF line endings, a
   usage comment at the top.

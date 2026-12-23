@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// Test values only: shaped like the real thing, valid nowhere.
+// Test values only, valid nowhere: the prefix the check needs, never the full shape of a real
+// key, because secret scanners report that shape (scripts/lint.sh refuses it).
 const (
 	testPass   = "alpha bravo charlie delta echo foxtrot"
 	testClaude = "sk-ant-oat01-TESTONLY-not-a-real-token-0000000000"
@@ -141,7 +142,7 @@ func TestSecretChecks(t *testing.T) {
 			t.Errorf("Put(mullvad, %q): %v", value, err)
 		}
 	}
-	if err := v.Put("tailscale", "tskey-auth-kExample-0123456789"); err != nil {
+	if err := v.Put("tailscale", "tskey-TESTONLY"); err != nil {
 		t.Errorf("Put(tailscale): %v", err)
 	}
 	if err := v.Remove("openai"); err == nil {
