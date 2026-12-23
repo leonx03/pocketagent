@@ -41,6 +41,15 @@ for f in "${files[@]}"; do
 	fi
 done
 
+# Example keys in the full shape of a real one: GitHub's secret scanning mails an alert for each,
+# also in tests. Prints the place only, never the value.
+keys='tskey-[a-z]+-[A-Za-z0-9]+-[A-Za-z0-9]{8,}|sk-ant-[a-z]+[0-9]{2}-[A-Za-z0-9_-]{80,}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,}'
+if found=$(git grep -nIE "$keys" | cut -d: -f1,2); then
+	echo "looks like a real key; in a test, use only the prefix, such as tskey-TESTONLY:"
+	echo "$found"
+	failed=1
+fi
+
 if command -v shellcheck >/dev/null; then
 	shellcheck --external-sources "${files[@]}" || failed=1
 else
