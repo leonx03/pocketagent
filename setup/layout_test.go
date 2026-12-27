@@ -20,7 +20,7 @@ func TestNewPlanSizes(t *testing.T) {
 		{128 * gb, 6, 8},
 		{128 * gb, 0, 2},
 		{64 * gb, 3, 5},
-		{32 * gb, 3, 3},
+		{32 * gb, 3, 2}, // PA-WINDOWS (16 GiB) and PA-DATA: no room for a Linux slot
 	} {
 		p, err := NewPlan(c.size, c.linux)
 		if err != nil {
@@ -64,8 +64,13 @@ func checkPlan(t *testing.T, p Plan) {
 	if last.Label != "PA-DATA" || last.FS != "exfat" || last.Size < minData {
 		t.Errorf("last partition %+v, want PA-DATA, exFAT, at least 4 GiB", last)
 	}
-	if p.Parts[0].Label != "PA-WINDOWS" || p.Parts[0].FS != "fat32" || p.Parts[0].Size != SlotSize {
-		t.Errorf("first partition %+v, want PA-WINDOWS, FAT32, 8 GiB", p.Parts[0])
+	if p.Parts[0].Label != "PA-WINDOWS" || p.Parts[0].FS != "fat32" || p.Parts[0].Size != WindowsSlotSize {
+		t.Errorf("first partition %+v, want PA-WINDOWS, FAT32, 16 GiB", p.Parts[0])
+	}
+	for _, x := range p.Parts[1 : len(p.Parts)-1] {
+		if x.Size != SlotSize || x.FS != "fat32" {
+			t.Errorf("Linux slot %+v, want FAT32, 8 GiB", x)
+		}
 	}
 }
 
@@ -300,7 +305,7 @@ func TestDiskpartScript(t *testing.T) {
 	got := p.DiskpartScript(2)
 	want := `select disk 2
 create partition extended offset=8388608
-create partition logical size=8192
+create partition logical size=16384
 format fs=fat32 quick label=PA-WINDOWS
 assign
 create partition logical size=8192
@@ -336,5 +341,88 @@ func TestVaultCopy(t *testing.T) {
 	after, _ = readTree(dir)
 	if !sameTree(before, after) {
 		t.Error("the vault was not written back")
+	}
+}
+
+// A stick laid out before PA-WINDOWS grew to 16 GiB: every slot 8 GiB.
+func oldPlan(diskSize int64) Plan {
+	end := diskSize / mib * mib
+	p := Plan{DiskSize: diskSize, ExtStart: ImageZone, ExtSize: end - ImageZone}
+	at := p.ExtStart
+	for _, l := range []string{"PA-WINDOWS", "PA-LINUX1", "PA-LINUX2", "PA-LINUX3"} {
+		p.Parts = append(p.Parts, Part{Label: l, Type: typeFAT32, FS: "fat32", EBR: at, Start: at + ebrGap, Size: SlotSize})
+		at += ebrGap + SlotSize
+	}
+	p.Parts = append(p.Parts, Part{Label: "PA-DATA", Type: typeExFAT, FS: "exfat", EBR: at, Start: at + ebrGap, Size: end - at - ebrGap})
+	return p
+}
+
+// formatParts writes boot sectors as mkfs would, so the labels can be read back.
+func formatParts(t *testing.T, f *os.File, p Plan) {
+	t.Helper()
+	for _, x := range p.Parts {
+		bs := make([]byte, sector)
+		if x.FS == "fat32" {
+			copy(bs[0x47:], x.Label+strings.Repeat(" ", 11-len(x.Label)))
+			copy(bs[0x52:], "FAT32   ")
+		} else {
+			copy(bs[3:], "EXFAT   ")
+		}
+		apply(t, f, []Write{{x.Start, bs}})
+	}
+}
+
+// layout over an old layout: the small PA-WINDOWS is found, and the new layout written
+// over it (as on Linux, and on Windows after slot 4 was emptied) leaves the image's slots
+// alone and gives PA-WINDOWS 16 GiB.
+func TestRedoOverOldLayout(t *testing.T) {
+	f := fakeStick(t, 256*gb)
+	orig := sector0(t, f)
+	old := oldPlan(256 * gb)
+	formatParts(t, f, old)
+	apply(t, f, append(old.EBRs(), Write{0, old.Sector0(orig)}))
+	sec0 := sector0(t, f)
+	st, err := CheckStick(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	small, ok := SmallWindowsSlot(st.Laid)
+	if !ok || small.Size != SlotSize {
+		t.Fatalf("the 8 GiB PA-WINDOWS was not found: %+v", st.Laid)
+	}
+
+	// Windows' route: slot 4 emptied first; the old chain is still found, as orphans.
+	apply(t, f, []Write{{0, SetSlot4(sec0, entry{})}})
+	if st, err = CheckStick(f); err != nil || len(st.Orphan) != len(old.Parts) {
+		t.Fatalf("after emptying slot 4: %v, %+v", err, st)
+	}
+
+	p, err := NewPlan(256*gb, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formatParts(t, f, p)
+	apply(t, f, append(p.EBRs(), Write{0, p.Sector0(sec0)}))
+	if !SameImageSlots(orig, sector0(t, f)) {
+		t.Fatal("slots 1 to 3 changed")
+	}
+	st, err = CheckStick(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Laid) != len(p.Parts) {
+		t.Fatalf("found %d partitions, want %d", len(st.Laid), len(p.Parts))
+	}
+	for i, x := range st.Laid {
+		w := p.Parts[i]
+		if x.Start != w.Start || x.Size != w.Size || x.FS != w.FS {
+			t.Errorf("partition %d: %+v, want %+v", i, x, w)
+		}
+	}
+	if _, ok := SmallWindowsSlot(st.Laid); ok {
+		t.Error("the new PA-WINDOWS is still too small")
+	}
+	if st.Laid[0].Size != WindowsSlotSize || st.Laid[1].Label != "PA-LINUX1" {
+		t.Errorf("new layout: %+v", st.Laid)
 	}
 }

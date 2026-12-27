@@ -322,7 +322,7 @@ func (in *installRun) openPage(u string) {
 // addWindows asks for the SHA-256 from Microsoft's page, with the steps to find it, and
 // puts the ISO in PA-WINDOWS when it matches.
 func (in *installRun) addWindows(inst Installer, file string) error {
-	if _, err := os.Stat(file); err != nil {
+	if err := in.fitsSlot(inst, file); err != nil {
 		return err
 	}
 	line := "the line for the language of your ISO"

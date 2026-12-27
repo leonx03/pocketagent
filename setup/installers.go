@@ -630,9 +630,16 @@ func checkFiles(files map[string]int64, windows bool, room int64) (split bool, e
 		}
 	}
 	if total > room {
-		return false, fmt.Errorf("its files need %s, the slot has %s", human(total), human(room))
+		return false, tooBigError{Need: total, Room: room}
 	}
 	return split, nil
+}
+
+// tooBigError: an ISO's files do not fit the slot.
+type tooBigError struct{ Need, Room int64 }
+
+func (e tooBigError) Error() string {
+	return fmt.Sprintf("its files need %s, the slot has %s", human(e.Need), human(e.Room))
 }
 
 func lookupFold(files map[string]int64, rel string) (string, bool) {

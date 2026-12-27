@@ -74,7 +74,8 @@ Apple partition map). CI build of 2026-12-18 (`0.1.0-dev.16`):
   logical partitions. UEFI firmware built on EDK2 (most of it) finds logical partitions
   (`PartitionDxe/Mbr.c` follows the extended chain); Windows and Linux do too. Whether real
   firmware boots from a logical partition is the first thing to test (below).
-- **Installer slots: FAT32 logical partitions of 8 GiB**, one installer each, extracted
+- **Installer slots: FAT32 logical partitions**, `PA-WINDOWS` of 16 GiB and the Linux slots of
+  8 GiB, one installer each, extracted
   from its ISO so the firmware boot menu starts it with its own signed boot loader, as if it
   were the only thing on the stick:
   - `PA-WINDOWS`: Windows 11, with `install.wim` split under 4 GiB. Microsoft's
@@ -82,9 +83,11 @@ Apple partition map). CI build of 2026-12-18 (`0.1.0-dev.16`):
   - `PA-LINUX1` to `PA-LINUX3`: Ubuntu, Debian, Omarchy by default. Each boots through its
     own shim (Ubuntu, Debian). One that needs Secure Boot off (Omarchy's ISO, to check in
     package C) says so in the menu, and the person decides; the stick never changes it.
-  8 GiB fits today's largest (Ubuntu desktop, 5.8 GB) with room for a newer release. The
-  number of Linux slots is an option of the tool (0 to 6).
-- **`PA-DATA`: exFAT, the rest** (about 85 GiB on a 128 GB stick):
+  8 GiB fits today's largest Linux installer (Ubuntu desktop, 5.8 GB) with room for a newer
+  release. Windows 11 outgrew 8 GiB (26H2: an 8.9 GB ISO, 8.28 GiB of files), so
+  `PA-WINDOWS` is 16 GiB (amended 2026-12-27). The number of Linux slots is an option of
+  the tool (0 to 6).
+- **`PA-DATA`: exFAT, the rest** (about 71 GiB on a 128 GB stick):
   - `models/NAME.gguf` with `models/NAME.gguf.sha256` (package D);
   - `isos/` the original ISOs as downloaded, with checksum and signature, so a slot can be
     re-checked and rebuilt without a download, and the "download on the machine" route
@@ -93,8 +96,9 @@ Apple partition map). CI build of 2026-12-18 (`0.1.0-dev.16`):
     by shrinking into a slot of its own: decided when M2 comes.
 - **Labels** say what a partition is, so Windows shows readable drive names. Partition
   type 0x0c (FAT32 LBA) for the slots, 0x07 for `PA-DATA` (exFAT's MBR type).
-- Smaller sticks get fewer Linux slots (a 32 GB stick: one). The tool refuses a stick
-  without room for `PA-WINDOWS` and 4 GiB of `PA-DATA`, so anything under 32 GB.
+- Smaller sticks get fewer Linux slots (a 32 GB stick: none, since `PA-WINDOWS` is 16 GiB).
+  The tool refuses a stick without room for `PA-WINDOWS` and 4 GiB of `PA-DATA`, so
+  anything under 32 GB.
 
 ### Creating it: `pocketagent-setup layout`
 
@@ -133,6 +137,17 @@ and everything in it are untouched at 8 GiB. `pocketagent-setup layout` (and the
 detects the extended boot record at 8 GiB and offers to put slot 4 back, without
 formatting anything.
 
+**A layout from before `PA-WINDOWS` grew to 16 GiB** (every slot 8 GiB): `pocketagent-setup
+layout` sees the small `PA-WINDOWS`, shows the new layout and offers to make it again
+(`layout redo` does so for any layout). That erases everything after the image zone: the
+slots and `PA-DATA`, with its `isos/`. The person types the disk's name as for a first
+layout, and the same checks run after: slots 1 to 3 byte for byte, the vault unchanged.
+On Windows the tool first empties MBR slot 4 (only sector 0 is written) so Windows lets go
+of the old volumes, then runs the same `diskpart` script as for a new stick; on Linux the
+kernel forgets the old partitions (`partx --delete`; a mounted slot stops it) before the
+new extended boot records are written. `pocketagent-setup installers` refuses an ISO that
+does not fit its slot before anything is copied, and says to run `layout` again.
+
 ## Alternatives considered
 
 | Alternative | Why not |
@@ -148,7 +163,7 @@ formatting anything.
 
 - The stick has up to 9 partitions. Windows shows each FAT32 and exFAT partition as a
   drive; that is the point for `PA-DATA` and harmless for the slots.
-- Each installer costs a fixed 8 GiB slot, even when its ISO is smaller (Debian netinst:
+- Each installer costs a fixed slot (16 GiB for Windows, 8 GiB for Linux), even when its ISO is smaller (Debian netinst:
   under 1 GiB). Simpler than resizing; the tool can make smaller slots later.
 - A new `pocketagent-setup layout` command, `setup/layout*.go`, with tests; a menu item on
   the stick; `check-iso.sh` checks that slot 4 is free in the image and the image stays

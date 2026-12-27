@@ -70,8 +70,8 @@ func cmdLayout(stick string, args []string) error {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	if sub != "" && sub != "plan" {
-		return errors.New("usage: pocketagent-setup layout [plan] [--linux=N]")
+	if sub != "" && sub != "plan" && sub != "redo" {
+		return errors.New("usage: pocketagent-setup layout [plan|redo] [--linux=N]")
 	}
 	d, err := findDisk(stick)
 	if err != nil {
@@ -103,7 +103,17 @@ func cmdLayout(stick string, args []string) error {
 	case len(st.Laid) > 0:
 		fmt.Println("The free space is already divided:")
 		printParts(st.Laid)
-		return nil
+		small, isSmall := SmallWindowsSlot(st.Laid)
+		if !isSmall && sub != "redo" {
+			return nil
+		}
+		if isSmall {
+			fmt.Printf("\nPA-WINDOWS is %s: Windows 11 no longer fits in it (its ISO is about 9 GB).\n"+
+				"The layout can be made again, with a PA-WINDOWS of %s.\n", human(small.Size), human(WindowsSlotSize))
+		}
+		return redoLayout(d, stick, sub, sec0, st.Laid)
+	case len(st.Orphan) > 0 && sub == "redo":
+		return redoLayout(d, stick, sub, sec0, st.Orphan)
 	case len(st.Orphan) > 0:
 		fmt.Println("The partitions after the image are still there, but the partition table no")
 		fmt.Println("longer lists them (the image was written again). Found:")
@@ -136,6 +146,35 @@ func cmdLayout(stick string, args []string) error {
 		return err
 	}
 	return checked(d, stick, sec0, func() error { return applyLayout(d, p, sec0) })
+}
+
+// redoLayout makes the layout again over an old one: everything after the image zone is
+// erased, the image zone (the image and the vault) is not touched. The person confirms by
+// typing the disk's name, and checked() makes sure the image's slots and the vault are as
+// they were afterwards.
+func redoLayout(d disk, stick, sub string, sec0 []byte, old []Part) error {
+	p, err := NewPlan(d.Size, *linuxFlag)
+	if err != nil {
+		return err
+	}
+	fmt.Println("\nThe new layout (decision 0003):")
+	fmt.Print(p)
+	if sub == "plan" {
+		return nil
+	}
+	fmt.Println("\nMaking the layout again ERASES everything after the first 8 GiB: every installer")
+	fmt.Println("slot and PA-DATA, with the ISOs kept in PA-DATA/isos and a Windows answer file.")
+	fmt.Println("Copy what you want to keep first. The image and the vault (the POCKETAGENT drive)")
+	fmt.Println("stay as they are.")
+	if err := confirmDisk(d); err != nil {
+		return err
+	}
+	return checked(d, stick, sec0, func() error {
+		if err := clearLayout(d, sec0, old); err != nil {
+			return err
+		}
+		return applyLayout(d, p, sec0)
+	})
 }
 
 func printParts(ps []Part) {

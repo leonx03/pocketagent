@@ -27,8 +27,62 @@ var (
 	sumsFlag    = flag.String("sums", "", "")
 )
 
-// slotRoom is what an 8 GiB FAT32 slot holds, less the file system's own tables.
-const slotRoom = SlotSize - 64*mib
+// linuxSlotRoom is what an 8 GiB FAT32 slot holds, less the file system's own tables.
+const linuxSlotRoom = SlotSize - 64*mib
+
+// volumeSize is the size of the file system at a folder; per operating system, replaced
+// in tests.
+var volumeSize = osVolumeSize
+
+// slotRoom is what a slot holds: the size of its file system as the operating system
+// reports it (a stick laid out before PA-WINDOWS grew to 16 GiB has an 8 GiB one), less
+// room for the tables; the planned size when the file system cannot be asked.
+func slotRoom(s Slot) int64 {
+	size, err := volumeSize(s.Dir)
+	if err != nil || size <= 0 {
+		size = SlotSize
+		if s.Label == "PA-WINDOWS" {
+			size = WindowsSlotSize
+		}
+	}
+	return size - 64*mib
+}
+
+// slotTooSmall says that an installer does not fit its slot, and for PA-WINDOWS how to
+// get the bigger one. Nothing has been written when it is returned.
+func slotTooSmall(s Slot, need, room int64) error {
+	msg := fmt.Sprintf("the installer needs %s, %s holds %s: it does not fit, so nothing was written", human(need), s.Label, human(room))
+	if s.Label == "PA-WINDOWS" && room < WindowsSlotSize-64*mib {
+		msg += fmt.Sprintf(".\nThis stick was laid out when PA-WINDOWS was 8 GiB. Run `pocketagent-setup layout` again%s:\n"+
+			"it makes PA-WINDOWS %s. That erases the installer slots and PA-DATA; the image and the vault stay", adminHint, human(WindowsSlotSize))
+	}
+	return errors.New(msg)
+}
+
+// fitsSlot stops before the long work (checking and copying an ISO) when the ISO is
+// clearly bigger than the slot it would go to. writeSlot checks the exact file sizes.
+func (in *installRun) fitsSlot(inst Installer, iso string) error {
+	info, err := os.Stat(iso)
+	if err != nil {
+		return err
+	}
+	slot, err := chooseSlot(in.slots, inst.Name, inst.Windows, in.wantSlot())
+	if err != nil {
+		return err
+	}
+	if room := slotRoom(slot); info.Size() > room+64*mib {
+		return slotTooSmall(slot, info.Size(), room)
+	}
+	return nil
+}
+
+// wantSlot is the slot the menu picked, else --slot, else "" (chooseSlot picks).
+func (in *installRun) wantSlot() string {
+	if in.slot != "" {
+		return in.slot
+	}
+	return *slotFlag
+}
 
 // volumes finds the stick's own partitions by label, mounting them when needed.
 type volumes interface {
@@ -372,6 +426,9 @@ func (in *installRun) addFile(name, file, sum string) error {
 		}
 		inst = Installer{Name: name, Title: name}
 	}
+	if err := in.fitsSlot(inst, file); err != nil {
+		return err
+	}
 	if sum == "" {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return errors.New("pass --sha256 HASH: the checksum the project's download page shows")
@@ -529,11 +586,7 @@ func (in *installRun) check() error {
 // boot loader's signature and writes the manifest last, so a slot that was not finished
 // is never offered in the boot menu.
 func (in *installRun) writeSlot(inst Installer, rel Release, iso string) error {
-	want := *slotFlag
-	if in.slot != "" {
-		want = in.slot
-	}
-	slot, err := chooseSlot(in.slots, inst.Name, inst.Windows, want)
+	slot, err := chooseSlot(in.slots, inst.Name, inst.Windows, in.wantSlot())
 	if err != nil {
 		return err
 	}
@@ -560,7 +613,11 @@ func (in *installRun) writeSlot(inst Installer, rel Release, iso string) error {
 	if err != nil {
 		return err
 	}
-	split, err := checkFiles(files, inst.Windows, slotRoom)
+	split, err := checkFiles(files, inst.Windows, slotRoom(slot))
+	var tooBig tooBigError
+	if errors.As(err, &tooBig) {
+		return slotTooSmall(slot, tooBig.Need, tooBig.Room)
+	}
 	if err != nil {
 		return err
 	}
