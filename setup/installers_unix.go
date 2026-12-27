@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 )
 
@@ -22,3 +23,9 @@ func wimlibSplit(src, dst string) error {
 	}
 	return nil
 }
+
+// isAdmin: making the slots (layout) needs root on Linux; elsewhere layout says itself
+// what it can do.
+func isAdmin() bool { return runtime.GOOS != "linux" || os.Geteuid() == 0 }
+
+const adminSteps = `  run it again with sudo:  sudo pocketagent-setup installers`

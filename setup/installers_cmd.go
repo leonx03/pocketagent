@@ -27,9 +27,6 @@ var (
 	sumsFlag    = flag.String("sums", "", "")
 )
 
-// The default set: what `pocketagent-setup installers` offers, in this order.
-var defaultInstallers = []string{"windows", "ubuntu", "debian", "omarchy"}
-
 // slotRoom is what an 8 GiB FAT32 slot holds, less the file system's own tables.
 const slotRoom = SlotSize - 64*mib
 
@@ -44,12 +41,22 @@ type volumes interface {
 
 var errNoVolume = errors.New("no such partition on the stick")
 
+// noVolumes stands in for volumes that were closed already.
+type noVolumes struct{}
+
+func (noVolumes) Find(string) (string, error) {
+	return "", errNoVolume
+}
+
+func (noVolumes) Close() {}
+
 // mountISO opens an ISO read-only and returns its folder and how to close it; per
 // operating system, replaced in tests.
 var mountISO = osMountISO
 
 const installersUsage = `usage:
-  pocketagent-setup installers                   what is on the stick; offer the missing ones
+  pocketagent-setup installers                   a numbered menu: what is on the stick, pick what to add
+                                                 (without a terminal: only what is on the stick)
   pocketagent-setup installers list              the installers it knows, and how each is checked
   pocketagent-setup installers get NAME          download the current release, verify it, put it in a slot
   pocketagent-setup installers add NAME FILE     an ISO you downloaded yourself (Windows): verify, put in a slot
@@ -72,14 +79,31 @@ func cmdInstallers(stick string, args []string) error {
 	default:
 		return errors.New(installersUsage)
 	}
+	interactive := sub == "" && !*stdinFlag && term.IsTerminal(int(os.Stdin.Fd()))
 	vols, err := openVolumes(stick)
 	if err != nil {
 		return err
 	}
-	defer vols.Close()
+	defer func() { vols.Close() }() // vols is opened again after a layout
 	data, err := vols.Find("PA-DATA")
 	if errors.Is(err, errNoVolume) {
-		return errors.New("the stick has no PA-DATA partition yet: run `pocketagent-setup layout` first (decision 0003)")
+		if !interactive {
+			return errMenuNoSlots
+		}
+		vols.Close()
+		ran, lerr := offerLayout(stick, os.Stdout)
+		if lerr != nil || !ran {
+			vols = noVolumes{}
+			return lerr
+		}
+		if vols, err = openVolumes(stick); err != nil {
+			vols = noVolumes{}
+			return err
+		}
+		data, err = vols.Find("PA-DATA")
+		if errors.Is(err, errNoVolume) {
+			return errors.New("the slots were made, but PA-DATA cannot be found yet: take the stick out, put it back and run this again")
+		}
 	}
 	if err != nil {
 		return err
@@ -97,10 +121,10 @@ func cmdInstallers(stick string, args []string) error {
 
 	switch sub {
 	case "", "status":
-		in.status()
-		if sub == "" && term.IsTerminal(int(os.Stdin.Fd())) {
-			return in.guided()
+		if interactive {
+			return in.menu()
 		}
+		in.status()
 		return nil
 	case "get":
 		if len(args) < 2 {
@@ -217,6 +241,7 @@ type installRun struct {
 	isos   string
 	slots  []Slot
 	out    io.Writer
+	slot   string // the slot the menu picked; else --slot, else chooseSlot's own pick
 }
 
 func (in *installRun) status() {
@@ -247,59 +272,13 @@ func (in *installRun) status() {
 	}
 }
 
-func (in *installRun) holds(name string) bool {
-	for _, s := range in.slots {
-		if s.Manifest != nil && s.Manifest.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-// guided offers each installer of the default set that is not on the stick yet.
-func (in *installRun) guided() error {
-	fmt.Fprintln(in.out)
-	for _, name := range defaultInstallers {
-		if in.holds(name) {
-			continue
-		}
-		inst, _ := findInstaller(name)
-		if inst.Resolve == nil {
-			if err := in.guidedManual(inst); err != nil {
-				return err
-			}
-			continue
-		}
-		if !inst.SecureBoot {
-			fmt.Fprintf(in.out, "Note: %s's installer only starts with Secure Boot off. The stick never changes\n"+
-				"that; on each machine you decide whether to switch it off in the firmware.\n", inst.Title)
-		}
-		if yes(fmt.Sprintf("Download %s and put it on the stick?", inst.Title)) {
-			if err := in.get(name); err != nil {
-				return err
-			}
-		}
-		fmt.Fprintln(in.out)
-	}
-	return nil
-}
-
-func (in *installRun) guidedManual(inst Installer) error {
-	fmt.Fprintf(in.out, "%s: download the ISO yourself, in your browser, from Microsoft:\n  %s\n", inst.Title, inst.Home)
-	fmt.Fprintln(in.out, "Pick the edition and the language you want. Below the download button the page")
-	fmt.Fprintln(in.out, "shows the SHA-256 of each ISO (\"Verify your download\"): you need it next.")
-	fmt.Fprint(in.out, "Path of the downloaded ISO (Enter skips): ")
-	line, _ := stdin.ReadString('\n')
-	p := strings.Trim(strings.TrimSpace(line), `"'`)
-	if p == "" {
-		fmt.Fprintln(in.out)
-		return nil
-	}
-	return in.addFile(inst.Name, p, "")
-}
-
 // get downloads the current release of a catalog installer and puts it in a slot.
 func (in *installRun) get(name string) error {
+	return in.getEdition(name, *editionFlag)
+}
+
+// getEdition is get with the edition chosen ("" is the catalog's default).
+func (in *installRun) getEdition(name, edition string) error {
 	inst, ok := findInstaller(name)
 	if !ok {
 		return fmt.Errorf("unknown installer %q; see: pocketagent-setup installers list", name)
@@ -307,7 +286,6 @@ func (in *installRun) get(name string) error {
 	if inst.Resolve == nil {
 		return fmt.Errorf("%s is not downloaded by this tool: download the ISO from %s and run\n  pocketagent-setup installers add %s FILE", inst.Title, inst.Home, name)
 	}
-	edition := *editionFlag
 	if edition == "" && len(inst.Editions) > 0 {
 		edition = inst.Editions[0]
 	}
@@ -551,7 +529,11 @@ func (in *installRun) check() error {
 // boot loader's signature and writes the manifest last, so a slot that was not finished
 // is never offered in the boot menu.
 func (in *installRun) writeSlot(inst Installer, rel Release, iso string) error {
-	slot, err := chooseSlot(in.slots, inst.Name, inst.Windows, *slotFlag)
+	want := *slotFlag
+	if in.slot != "" {
+		want = in.slot
+	}
+	slot, err := chooseSlot(in.slots, inst.Name, inst.Windows, want)
 	if err != nil {
 		return err
 	}

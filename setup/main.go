@@ -262,6 +262,10 @@ func guided(v Vault) error {
 			return cmdReports(v)
 		}
 	}
+	fmt.Println()
+	if yes("Put installers (Windows 11, Ubuntu, Debian, Omarchy) on the stick now?") {
+		return cmdInstallers(filepath.Dir(v.Dir), nil)
+	}
 	return nil
 }
 
