@@ -30,6 +30,7 @@ const usage = `pocketagent-setup: the encrypted vault on a pocketagent stick
   pocketagent-setup passwd          change the passphrase
   pocketagent-setup layout          divide the stick's free space: installer slots and PA-DATA
   pocketagent-setup layout plan     show that layout without changing anything
+  pocketagent-setup layout redo     make it again (erases the slots and PA-DATA; not the image or the vault)
   pocketagent-setup models          local models on PA-DATA: list, get, verify (models help)
   pocketagent-setup windows         tick what a fresh Windows from the stick does (answer file on PA-WINDOWS; also: plan, remove)
   pocketagent-setup installers      put Windows 11, Ubuntu, Debian and Omarchy installers in the slots
@@ -261,6 +262,10 @@ func guided(v Vault) error {
 		if yes(fmt.Sprintf("There are %d reports from target machines on the stick. Read them now?", len(reports))) {
 			return cmdReports(v)
 		}
+	}
+	fmt.Println()
+	if yes("Put installers (Windows 11, Ubuntu, Debian, Omarchy) on the stick now?") {
+		return cmdInstallers(filepath.Dir(v.Dir), nil)
 	}
 	return nil
 }

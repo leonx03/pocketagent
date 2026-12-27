@@ -105,3 +105,10 @@ func diskpart(script string) error {
 	}
 	return nil
 }
+
+// clearLayout empties MBR slot 4, so Windows lets go of the old logical partitions and
+// diskpart sees free space after the image zone. Only sector 0 is written; the image's
+// slots in it stay as they are.
+func clearLayout(d disk, sec0 []byte, _ []Part) error {
+	return restoreLayout(d, SetSlot4(sec0, entry{}))
+}

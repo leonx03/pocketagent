@@ -374,23 +374,23 @@ func TestChooseSlot(t *testing.T) {
 
 func TestCheckFiles(t *testing.T) {
 	linux := map[string]int64{"EFI/boot/bootx64.efi": 1 << 20, "casper/filesystem.squashfs": 3 << 30}
-	if split, err := checkFiles(linux, false, slotRoom); err != nil || split {
+	if split, err := checkFiles(linux, false, linuxSlotRoom); err != nil || split {
 		t.Errorf("Ubuntu-like ISO: %v %v", split, err)
 	}
-	if _, err := checkFiles(map[string]int64{"EFI/BOOT/BOOTX64.EFI": 1, "big.squashfs": 5 << 30}, false, slotRoom); err == nil {
+	if _, err := checkFiles(map[string]int64{"EFI/BOOT/BOOTX64.EFI": 1, "big.squashfs": 5 << 30}, false, linuxSlotRoom); err == nil {
 		t.Error("a file over 4 GiB on a Linux ISO was accepted")
 	}
-	if _, err := checkFiles(map[string]int64{"boot/grub/grub.cfg": 1}, false, slotRoom); err == nil {
+	if _, err := checkFiles(map[string]int64{"boot/grub/grub.cfg": 1}, false, linuxSlotRoom); err == nil {
 		t.Error("an ISO without a UEFI boot loader was accepted")
 	}
 	win := map[string]int64{"efi/boot/bootx64.efi": 1 << 20, "sources/install.wim": 6 << 30, "setup.exe": 1 << 20}
-	if split, err := checkFiles(win, true, slotRoom); err != nil || !split {
+	if split, err := checkFiles(win, true, linuxSlotRoom); err != nil || !split {
 		t.Errorf("Windows ISO: split %v, %v", split, err)
 	}
-	if _, err := checkFiles(map[string]int64{"efi/boot/bootx64.efi": 1}, true, slotRoom); err == nil {
+	if _, err := checkFiles(map[string]int64{"efi/boot/bootx64.efi": 1}, true, linuxSlotRoom); err == nil {
 		t.Error("an ISO without install.wim passed as Windows")
 	}
-	if _, err := checkFiles(map[string]int64{"EFI/BOOT/BOOTX64.EFI": 1, "a": 4 << 30, "b": 4 << 30}, false, slotRoom); err == nil {
+	if _, err := checkFiles(map[string]int64{"EFI/BOOT/BOOTX64.EFI": 1, "a": 4 << 30, "b": 4 << 30}, false, linuxSlotRoom); err == nil {
 		t.Error("an ISO bigger than the slot was accepted")
 	}
 }
@@ -480,5 +480,54 @@ func TestClearDirKeepsOurAnswerFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "autounattend.xml")); !os.IsNotExist(err) {
 		t.Fatalf("a foreign answer file was kept: %v", err)
+	}
+}
+
+// Windows 11 26H2 (an 8.9 GB ISO, files of 8.28 GiB) in a PA-WINDOWS of 8 GiB: refused
+// before anything is checked, copied or written, with what to do; 16 GiB takes it.
+func TestWindowsSlotTooSmall(t *testing.T) {
+	oldSize := volumeSize
+	volumeSize = func(string) (int64, error) { return 8 * gib, nil }
+	t.Cleanup(func() { volumeSize = oldSize })
+	iso := filepath.Join(t.TempDir(), "Win11_26H2_Dutch_x64.iso")
+	f, err := os.Create(iso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Truncate(8900 * 1000 * 1000) // sparse
+	f.Close()
+	slot := t.TempDir()
+	in := &installRun{out: &bytes.Buffer{}, isos: t.TempDir(), slots: []Slot{readSlot("PA-WINDOWS", slot)}}
+	inst, _ := findInstaller("windows")
+	for _, err := range []error{in.fitsSlot(inst, iso), in.addFile("windows", iso, strings.Repeat("0", 64))} {
+		if err == nil || !strings.Contains(err.Error(), "does not fit") || !strings.Contains(err.Error(), "layout` again") ||
+			!strings.Contains(err.Error(), "16.0 GiB") {
+			t.Errorf("an ISO bigger than PA-WINDOWS: %v", err)
+		}
+	}
+	if isos, _ := filepath.Glob(filepath.Join(in.isos, "*")); len(isos) != 0 {
+		t.Errorf("copied to PA-DATA anyway: %v", isos)
+	}
+
+	// writeSlot's exact check on the ISO's files says the same, before the slot is touched.
+	files := t.TempDir()
+	os.MkdirAll(filepath.Join(files, "sources"), 0o755)
+	wim, _ := os.Create(filepath.Join(files, "sources", "install.wim"))
+	wim.Truncate(8280 * mib)
+	wim.Close()
+	oldMount := mountISO
+	mountISO = func(string) (string, func(), error) { return files, func() {}, nil }
+	t.Cleanup(func() { mountISO = oldMount })
+	rel := Release{Name: "windows", Title: "Windows 11", ISO: filepath.Base(iso), SHA256: "ab"}
+	if err := in.writeSlot(inst, rel, iso); err == nil || !strings.Contains(err.Error(), "layout` again") {
+		t.Errorf("writeSlot into a small PA-WINDOWS: %v", err)
+	}
+	if entries, _ := os.ReadDir(slot); len(entries) != 0 {
+		t.Error("the slot was written to")
+	}
+
+	volumeSize = func(string) (int64, error) { return 16 * gib, nil }
+	if err := in.fitsSlot(inst, iso); err != nil {
+		t.Errorf("16 GiB: %v", err)
 	}
 }

@@ -206,3 +206,21 @@ func runTool(name string, args ...string) error {
 	}
 	return nil
 }
+
+// clearLayout makes the kernel forget the old extended partition and its logical
+// partitions, so applyLayout can add the new ones. Nothing on the disk changes here; a
+// mounted slot or PA-DATA stops it.
+func clearLayout(d disk, _ []byte, old []Part) error {
+	mounts, _ := os.ReadFile("/proc/mounts")
+	for _, l := range strings.Split(string(mounts), "\n") {
+		f := strings.Fields(l)
+		for n := 5; n < 5+len(old) && len(f) > 1; n++ {
+			if f[0] == partPath(d, n) {
+				return fmt.Errorf("%s is mounted at %s: unmount the slots and PA-DATA first (sudo umount %s); nothing was changed", f[0], unescapeMount(f[1]), f[0])
+			}
+		}
+	}
+	// It fails when the kernel no longer knows them (a table put back after an image update).
+	_ = runTool("partx", "--delete", "--nr", fmt.Sprintf("4:%d", 4+len(old)), d.Path)
+	return nil
+}

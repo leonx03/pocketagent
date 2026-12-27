@@ -513,7 +513,7 @@ the stick has the first three MBR slots; `pocketagent-setup layout` (at home, or
 | slot 2 | the EFI partition inside the ISO | FAT | shim and grub, for UEFI boot |
 | slot 3 | `POCKETAGENT`, 256 MiB | FAT32 | the vault, its setup tool and the encrypted reports (see "The vault") |
 | slot 4, from 8 GiB | extended partition | | holds the logical partitions below |
-| logical | `PA-WINDOWS`, 8 GiB | FAT32 | the Windows installer, `install.wim` split under 4 GiB |
+| logical | `PA-WINDOWS`, 16 GiB | FAT32 | the Windows installer, `install.wim` split under 4 GiB |
 | logical | `PA-LINUX1` to `PA-LINUX3`, 8 GiB each | FAT32 | one Linux installer each, booting with its own shim |
 | logical | `PA-DATA`, the rest | exFAT | `models/` (local models), `isos/` (the downloaded ISOs) |
 
@@ -534,7 +534,8 @@ vault in memory, and afterwards checks that slots 1 to 3 and the vault are uncha
 
 **After an image update** sector 0 is the image's own again and slot 4 is empty, but the
 partitions at 8 GiB are untouched. `pocketagent-setup layout` finds them and puts slot 4
-back without formatting anything.
+back without formatting anything. A layout from before `PA-WINDOWS` was 16 GiB is offered
+again (`layout redo`): that erases the slots and `PA-DATA`, never the image zone.
 
 Not built yet: persistence for `~/work` (roadmap M2), later a file on `PA-DATA` or a slot
 of its own. `models/` is filled by the local model (below).

@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"golang.org/x/sys/windows"
 )
 
 // windowsVolumes asks Windows for the drive letters of the stick's partitions. Windows
@@ -71,4 +73,25 @@ func powershell(script string, env ...string) (string, error) {
 	c.Env = append(os.Environ(), env...)
 	out, err := c.Output()
 	return string(out), err
+}
+
+// isAdmin: this program runs with administrator rights (elevated), which layout needs.
+func isAdmin() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+const adminSteps = `  1. Close this window.
+  2. Right-click pocketagent-setup-windows-amd64.exe on the POCKETAGENT drive (in its
+     setup folder) and choose "Run as administrator"; Windows asks for permission.
+  3. Choose the installers again: the slots are made first.`
+
+// osVolumeSize is the size of the volume at dir (a drive's root, such as F:\).
+func osVolumeSize(dir string) (int64, error) {
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return 0, err
+	}
+	var free, total, totalFree uint64
+	if err := windows.GetDiskFreeSpaceEx(p, &free, &total, &totalFree); err != nil {
+		return 0, err
+	}
+	return int64(total), nil
 }

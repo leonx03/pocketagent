@@ -24,8 +24,11 @@ const (
 	// partition and the POCKETAGENT partition. The layout never writes there, apart
 	// from MBR slot 4 in sector 0.
 	ImageZone = 8 * gib
-	// SlotSize is the size of one installer slot.
+	// SlotSize is the size of one Linux installer slot.
 	SlotSize = 8 * gib
+	// WindowsSlotSize is the size of PA-WINDOWS: Windows 11's ISO outgrew 8 GiB (26H2:
+	// 8.9 GB, its files 8.28 GiB), so it gets room for a few more releases.
+	WindowsSlotSize = 16 * gib
 	// ebrGap is the room between an extended boot record and its partition: one MiB,
 	// so every partition starts aligned.
 	ebrGap = mib
@@ -76,26 +79,37 @@ func NewPlan(diskSize int64, linux int) (Plan, error) {
 	}
 	end := diskSize / mib * mib
 	p := Plan{DiskSize: diskSize, ExtStart: ImageZone, ExtSize: end - ImageZone}
-	fits := func(slots int) bool {
-		return int64(slots)*(ebrGap+SlotSize)+ebrGap+minData <= p.ExtSize
+	fits := func(linux int) bool {
+		return ebrGap+WindowsSlotSize+int64(linux)*(ebrGap+SlotSize)+ebrGap+minData <= p.ExtSize
 	}
-	for linux > 0 && !fits(1+linux) {
+	for linux > 0 && !fits(linux) {
 		linux--
 	}
-	if !fits(1) {
+	if !fits(0) {
 		return Plan{}, fmt.Errorf("the stick is %s: too small for the Windows slot and PA-DATA; use a stick of 32 GB or more", human(diskSize))
 	}
-	labels := []string{"PA-WINDOWS"}
-	for i := 1; i <= linux; i++ {
-		labels = append(labels, fmt.Sprintf("PA-LINUX%d", i))
-	}
 	at := p.ExtStart
-	for _, l := range labels {
-		p.Parts = append(p.Parts, Part{Label: l, Type: typeFAT32, FS: "fat32", EBR: at, Start: at + ebrGap, Size: SlotSize})
-		at += ebrGap + SlotSize
+	add := func(label string, size int64) {
+		p.Parts = append(p.Parts, Part{Label: label, Type: typeFAT32, FS: "fat32", EBR: at, Start: at + ebrGap, Size: size})
+		at += ebrGap + size
+	}
+	add("PA-WINDOWS", WindowsSlotSize)
+	for i := 1; i <= linux; i++ {
+		add(fmt.Sprintf("PA-LINUX%d", i), SlotSize)
 	}
 	p.Parts = append(p.Parts, Part{Label: "PA-DATA", Type: typeExFAT, FS: "exfat", EBR: at, Start: at + ebrGap, Size: end - at - ebrGap})
 	return p, nil
+}
+
+// SmallWindowsSlot finds a PA-WINDOWS smaller than WindowsSlotSize among the partitions of
+// a laid-out stick: a layout made before Windows 11 outgrew 8 GiB.
+func SmallWindowsSlot(parts []Part) (Part, bool) {
+	for _, x := range parts {
+		if x.Label == "PA-WINDOWS" && x.Size < WindowsSlotSize {
+			return x, true
+		}
+	}
+	return Part{}, false
 }
 
 // String describes the plan for the person who has to say yes to it.

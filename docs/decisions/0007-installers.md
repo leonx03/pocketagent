@@ -42,8 +42,15 @@ the 2011-signed boot manager as a fallback for now.
 ### 1. Getting the ISOs: `pocketagent-setup installers`
 
 One command in pocketagent-setup, the same program at home (Windows, macOS, Linux) and on
-the stick. Without arguments it shows the slots and offers each installer of the default set
-that is missing.
+the stick. Without arguments, at a terminal, it shows the slots (empty or filled) and a
+numbered menu of the default set; each choice runs the routes below. For Ubuntu and Debian
+the edition is a numbered choice too. For Windows the menu finds `Win*.iso` in the
+Downloads folder (and `PA-DATA/isos/`) and offers each by number, can open Microsoft's
+page in the browser with numbered steps for the download and for "Verify your download",
+and then asks for the SHA-256 shown there: that stays the trust anchor. When the stick has
+no slots yet, the menu offers `layout` (administrator rights; it says how to get them).
+Without a terminal it only shows the slots; the subcommands stay for scripts.
+(Amended 2026-12-27: the menu replaced a row of yes/no questions that people found hard.)
 
 | Installer | How it gets on the stick |
 | --- | --- |
